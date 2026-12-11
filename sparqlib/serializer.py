@@ -1254,7 +1254,9 @@ class SparqlSerializer(IterativeTreeVisitor):
         as the prologue structure is flat and rigid.
         """
         decls = [c for c in tree.children if isinstance(c, Tree)]
-        if decls and "".join(self._parts).strip():
+        # Scan from the end: joining all parts here would be quadratic in the
+        # number of update operations.
+        if decls and any(part.strip() for part in reversed(self._parts)):
             # The prologue of a later update operation: separate it from the
             # previous operation with a blank line, as between other operations.
             self._trim_trailing_space()

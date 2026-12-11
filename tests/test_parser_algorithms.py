@@ -18,8 +18,11 @@ from lark.exceptions import GrammarError
 
 import sparqlib
 from sparqlib import SparqlSyntaxError
+from sparqlib import comments as comments_module
 from sparqlib import parser as parser_module
+from sparqlib.comments import collapse_empty_braces, reinsert_comments
 from sparqlib.parser import ParserAlgorithm, get_parser
+from sparqlib.serializer import SparqlSerializer
 
 DATA_DIR = Path(__file__).parent / "data"
 NEGATIVE_DIR = DATA_DIR / "sparql11_syntax_query_test_suite/negative"
@@ -433,14 +436,67 @@ def test_layout(query: str, expected: str):
 
 
 @pytest.mark.parametrize(
-    "query",
+    ("query", "expected"),
     [
-        "SELECT * WHERE { # c\n}",
-        "INSERT DATA { # c\n}",
-        "SELECT * WHERE { # c\n # d\n}",
+        ("SELECT * WHERE { # c\n}", "SELECT *\nWHERE { # c\n}"),
+        ("INSERT DATA { # c\n}", "INSERT DATA { # c\n}"),
+        ("SELECT * WHERE { # c\n # d\n}", "SELECT *\nWHERE { # c\n  # d\n}"),
+        (
+            "INSERT DATA { GRAPH <g> { # c\n } }",
+            "INSERT DATA {\n  GRAPH <g> { # c\n  }\n}",
+        ),
     ],
 )
-def test_comment_in_empty_block_keeps_closing_brace_at_block_indent(query: str):
+def test_comment_in_empty_block_keeps_closing_brace_at_block_indent(
+    query: str, expected: str
+):
     formatted = sparqlib.format_string(query, preserve_comments=True)
-    assert formatted.endswith(("{ # c\n}", "  # d\n}"))
+    assert formatted == expected
     assert sparqlib.format_string(formatted, preserve_comments=True) == formatted
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("{\n  }", "{}"),
+        ('"{ }" { }', '"{ }" {}'),
+        ("'''{\n}''' { }", "'''{\n}''' {}"),
+        ('"a\\"{ }" { }', '"a\\"{ }" {}'),
+        ("<http://x#g> {\n  }", "<http://x#g> {}"),
+        ("# { }\n{ }", "# { }\n{}"),
+        (":a\\#b {\n}", ":a\\#b {}"),
+    ],
+)
+def test_collapse_empty_braces_skips_strings_iris_and_comments(
+    text: str, expected: str
+):
+    assert collapse_empty_braces(text) == expected
+
+
+def test_reinsert_comments_skips_sources_without_comments(monkeypatch):
+    def fail(_text: str) -> None:
+        raise AssertionError("the lexer should not run")
+
+    monkeypatch.setattr(comments_module, "_lex", fail)
+    assert (
+        reinsert_comments("SELECT * {}", "SELECT *\nWHERE {}") == "SELECT *\nWHERE {}"
+    )
+
+
+def _best_serialize_time(operations: int) -> float:
+    update = " ;\n".join(
+        f"PREFIX p: <p> INSERT DATA {{ <a> <b> <c{i}> }}" for i in range(operations)
+    )
+    tree = get_parser("update_unit").parse(update)
+    timings = []
+    for _ in range(3):
+        start = time.perf_counter()
+        SparqlSerializer(preserve_comments=False).visit_topdown(tree)
+        timings.append(time.perf_counter() - start)
+    return min(timings)
+
+
+def test_update_serialize_time_grows_linearly_with_prologues():
+    # Linear growth gives a ratio near 4; the old per-prologue join gave ~16.
+    ratio = _best_serialize_time(4000) / _best_serialize_time(1000)
+    assert ratio < 10

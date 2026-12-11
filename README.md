@@ -112,24 +112,31 @@ Notes:
 For advanced usage with the AST:
 
 ```python
-from sparqlib.parser import sparql_query_parser
+import sparqlib
 from sparqlib.serializer import SparqlSerializer
 
-tree = sparql_query_parser.parse(query)
+tree = sparqlib.parse_query(query)  # comments are attached to the tree
 serializer = SparqlSerializer()
 result = serializer.visit_topdown(tree)
 print(result)
 ```
 
+`sparqlib.parse`, `parse_query` and `parse_update` attach comments to the tree. A raw
+Lark parser from `sparqlib.parser.get_parser` does not, so its trees serialize without
+comments.
+
 ## Features
 
 ### Parsing algorithm
 
-sparqlib parses with Lark's LALR parser by default. It runs in linear time and splits
-input into tokens by longest match, as the SPARQL 1.1 grammar specifies.
+sparqlib parses with Lark's LALR parser by default. It runs in linear time, and its
+contextual lexer follows the SPARQL 1.1 rule of splitting input into tokens by longest
+match. For example, in `?o +1` the `+1` is the number +1, and in `<a><b>+11` the
+object is the number +11.
 
-Lark's Earley parser is available as a fallback. It is much slower on large queries,
-so use it only if a query parses differently than you expect:
+Lark's Earley parser is available as a fallback. It is much slower on large queries and
+its lexer can split input differently (it reads `<a><b>+11` as the path `<b>+` followed
+by `11`). Use it if you depend on the trees that earlier sparqlib versions produced:
 
 ```python
 import sparqlib
@@ -137,10 +144,16 @@ import sparqlib
 tree = sparqlib.parse_query("SELECT * WHERE { ?s ?p ?o }", algorithm="earley")
 ```
 
-`parse`, `validate`, the `format_*` functions and `statement_type_from_string` all
-accept `algorithm="lalr"` (default) or `algorithm="earley"`. To get a Lark parser
-directly, use `sparqlib.parser.get_parser(start, algorithm)`. Parsers are built on
-first use and reused for the rest of the process.
+Every `parse*`, `validate*` and `format_*` function, and `statement_type_from_string`,
+accepts `algorithm="lalr"` (default) or `algorithm="earley"`.
+
+To get a Lark parser directly, use `sparqlib.parser.get_parser(start, algorithm)`, where
+`start` is `"unit"` (query or update), `"query_unit"` or `"update_unit"`. Parsers are
+built on first use and reused for the rest of the process, including across threads.
+
+The module-level `sparql_parser`, `sparql_query_parser` and `sparql_update_parser`
+objects have been removed. Use `get_parser("unit")`, `get_parser("query_unit")` and
+`get_parser("update_unit")` instead.
 
 ### Iterative Stack-Based Serializer
 
@@ -149,7 +162,7 @@ The SPARQL serializer uses an iterative stack-based approach, allowing serializa
 #### Deep Nesting Example
 
 ```python
-from sparqlib.parser import sparql_query_parser
+from sparqlib.parser import get_parser
 from sparqlib.serializer import SparqlSerializer
 
 # Create a deeply nested query string
@@ -157,7 +170,7 @@ depth = 2000
 query = "SELECT * WHERE { " + ("OPTIONAL { " * depth) + "?s ?p ?o" + (" }" * depth) + " }"
 
 # Parse and serialize (no RecursionError)
-tree = sparql_query_parser.parse(query)
+tree = get_parser("query_unit").parse(query)
 serializer = SparqlSerializer()
 result = serializer.visit_topdown(tree)
 print(f"Successfully serialized query with nesting depth {depth}")

@@ -373,6 +373,56 @@ def test_inline_comment_stays_with_its_token():
         ("SELECT * WHERE { ?s <p> 1 , 2 }", "?s <p> 1, 2"),
         ("SELECT * WHERE { ?s <p> [ \t] , [] }", "?s <p> [], []"),
         ("SELECT * WHERE { [ <p> <q> ; ] }", "    <p> <q> ;\n  ]"),
+        # Prologue declarations keep their source order.
+        (
+            "PREFIX a: <a> BASE <b> PREFIX c: <c> SELECT * {}",
+            "PREFIX a: <a>\nBASE <b>\nPREFIX c: <c>\n",
+        ),
+        # A later update operation's prologue starts after a blank line.
+        (
+            "INSERT DATA { <a> <b> <c> } ; PREFIX p: <p> DELETE DATA { <a> <b> <c> }",
+            "};\n\nPREFIX p: <p>\n\nDELETE DATA {",
+        ),
+        # ";" in templates is laid out like in WHERE blocks.
+        (
+            "CONSTRUCT { ?s <p> ?o ; <q> ?o } WHERE {}",
+            "CONSTRUCT {\n  ?s <p> ?o ;\n    <q> ?o\n}",
+        ),
+        ("SELECT * { ?s <p> [ <a> <b> ; <c> <d> ] }", "    <a> <b> ;\n      <c> <d>"),
+        (
+            "SELECT * { ?s <p> ?o ; <q> [ <a> <b> ; <c> <d> ] }",
+            "      <a> <b> ;\n        <c> <d>",
+        ),
+        (
+            "SELECT ?b WHERE {} GROUP BY STR(?a) ?b <f>(?c) (?d AS ?e)",
+            "GROUP BY STR(?a) ?b <f>(?c) (?d AS ?e)",
+        ),
+        (
+            "SELECT ?a WHERE {} GROUP BY ?a HAVING (?a) BOUND(?a)",
+            "HAVING (?a) BOUND(?a)",
+        ),
+        ("DESCRIBE * WHERE {}", "DESCRIBE *\n"),
+        # Empty blocks are written "{}".
+        ("INSERT DATA { GRAPH <g> { } }", "  GRAPH <g> {}\n"),
+        ("SELECT * WHERE { VALUES ?x { } }", "  VALUES ?x {}\n"),
+        ("SELECT * WHERE { VALUES (?x ?y) { } }", "  VALUES (?x ?y) {}\n"),
+        ("SELECT * {} VALUES () { }", "VALUES () {}"),
+        ("INSERT {} WHERE {}", "INSERT {}\nWHERE {}"),
+        ("DELETE WHERE { }", "DELETE WHERE {}"),
+        ("INSERT DATA { }", "INSERT DATA {}"),
+        ('SELECT * WHERE { ?s ?p """{ }""" }', '"""{ }"""'),
+        # Built-ins use the recommendation's casing; "SEPARATOR=" is written tight.
+        (
+            "SELECT * WHERE { FILTER(ISIRI(?x) && isuri(?x) && ISBLANK(?x)"
+            " && isliteral(?x) && isnumeric(?x) && SAMETERM(?x, ?x)"
+            ' && LANGMATCHES(lang(?x), "en")) }',
+            "isIRI(?x) && isURI(?x) && isBlank(?x) && isLiteral(?x) && isNumeric(?x)"
+            ' && sameTerm(?x, ?x) && langMatches(LANG(?x), "en")',
+        ),
+        (
+            'SELECT (GROUP_CONCAT(?x ; separator = ",") AS ?y) WHERE {}',
+            'GROUP_CONCAT(?x; SEPARATOR=",")',
+        ),
     ],
 )
 def test_layout(query: str, expected: str):
@@ -380,3 +430,17 @@ def test_layout(query: str, expected: str):
     assert expected in formatted
     assert "\n\n  " not in formatted  # no blank lines inside a block
     assert sparqlib.format_string(formatted) == formatted  # idempotent
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT * WHERE { # c\n}",
+        "INSERT DATA { # c\n}",
+        "SELECT * WHERE { # c\n # d\n}",
+    ],
+)
+def test_comment_in_empty_block_keeps_closing_brace_at_block_indent(query: str):
+    formatted = sparqlib.format_string(query, preserve_comments=True)
+    assert formatted.endswith(("{ # c\n}", "  # d\n}"))
+    assert sparqlib.format_string(formatted, preserve_comments=True) == formatted

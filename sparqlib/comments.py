@@ -41,6 +41,7 @@ _COMMENT_LEXER = Lark(
 
 _CLOSERS = ("}", ")", "]")
 _WHITESPACE = re.compile(r"\s+")
+_SPACED_EMPTY_BRACES = re.compile(r"\{\s+\}")
 
 
 @dataclass(frozen=True)
@@ -237,7 +238,7 @@ def _apply(
 
     result = "".join(pieces)
     if at_end:
-        result = result.rstrip("\n") + "".join(f"\n{v}" for v in at_end)
+        result = result.rstrip() + "".join(f"\n{v}" for v in at_end)
     return result
 
 
@@ -263,6 +264,9 @@ def _fill_gap(
             out += f" {v}" if j == 0 else f"\n{cont}{v}"
         for v in before_next:
             out += f"\n{cont}{v}"
+        if k < n and tokens[k].value in _CLOSERS:
+            # An empty block that now holds comments: close it on its own line.
+            return out + f"\n{next_indent}"
         return out + f"\n{cont}"
 
     # The next token starts a new line (or there is no next token).
@@ -285,3 +289,21 @@ def _fill_gap(
         head = "\n"
         tail = next_indent
     return out + head + lines + tail
+
+
+def collapse_empty_braces(text: str) -> str:
+    """Write every empty block as "{}", however its handler laid it out.
+
+    Works on lexer tokens, so braces inside strings or IRIs are never touched.
+    """
+    if not _SPACED_EMPTY_BRACES.search(text):
+        return text  # the common case: skip the (slow) lexer
+    tokens = _lex(text)
+    pieces: list[str] = []
+    last = 0
+    for prev, token in zip(tokens, tokens[1:], strict=False):
+        if prev.value == "{" and token.value == "}":
+            pieces.append(text[last : prev.end])
+            last = token.start  # drop the whitespace between "{" and "}"
+    pieces.append(text[last:])
+    return "".join(pieces)

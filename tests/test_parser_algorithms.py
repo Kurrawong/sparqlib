@@ -563,7 +563,7 @@ def test_comment_lexer_keeps_comments_and_reuses_lalr_terminals():
     tokens = comments_module._lex("SELECT * # c\nWHERE { ?s <p> ( ) }")
     keys = [t.key for t in tokens]
     assert keys == ["SELECT", "*", "#", "WHERE", "{", "?S", "<P>", "()", "}"]
-    lexer = comments_module._comment_lexer()
+    lexer = comments_module._comment_lexer("unit", "lalr")
     assert "COMMENT" not in lexer.ignore_types
 
 

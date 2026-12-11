@@ -156,6 +156,11 @@ The module-level `sparql_parser`, `sparql_query_parser` and `sparql_update_parse
 objects have been removed. Use `get_parser("unit")`, `get_parser("query_unit")` and
 `get_parser("update_unit")` instead.
 
+`sparqlib.comments.scan_raw_comments` and `RawComment` have been removed, and
+`attach_comments` now takes the query text (`attach_comments(tree, query)`) instead of a
+list of scanned comments. Use `sparqlib.parse(..., preserve_comments=True)` to get a
+tree whose comments the serializer puts back.
+
 Parse trees no longer carry source positions (`tree.meta.line`, `start_pos` and so on):
 recording them roughly doubled parse time and nothing in sparqlib reads them.
 

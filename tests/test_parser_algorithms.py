@@ -310,3 +310,32 @@ def test_tidy_spacing(query: str, expected: str):
     formatted = sparqlib.format_query(query)
     assert expected in formatted
     assert not any(line.endswith(" ") for line in formatted.splitlines())
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("SELECT * WHERE { FILTER(LCASE(?m)= 1) }", "LCASE(?m) = 1"),
+        ("SELECT * WHERE { FILTER(COUNT(?x)>1) }", "COUNT(?x) > 1"),
+        ("SELECT * WHERE { FILTER(?b NOT IN ()||?c) }", "NOT IN () || ?c"),
+        ("SELECT (?Z/2 AS ?a) WHERE {}", "?Z / 2"),
+        ("SELECT (?a*?b AS ?c) WHERE {}", "?a * ?b"),
+        ("SELECT (?a * -?b AS ?c) WHERE {}", "?a * -?b"),
+        ("SELECT (?a - + 1 AS ?c) WHERE {}", "?a - + 1"),
+        ("SELECT (?o +1 AS ?c) WHERE {}", "?o +1"),
+        ("SELECT * WHERE { FILTER(q:name( )) }", "q:name()"),
+        ("SELECT * WHERE { ?s <p>/<q>* ?o }", "<p>/<q>*"),
+    ],
+)
+def test_operator_spacing(query: str, expected: str):
+    formatted = sparqlib.format_query(query)
+    assert expected in formatted
+    assert sparqlib.parse_query(formatted, preserve_comments=False).data == "query_unit"
+
+
+def test_inline_comment_stays_with_its_token():
+    # A comment after the first line's last token used to move after SELECT,
+    # because the token at position 0 was sorted as if it had no position.
+    query = "SELECT (?a # note\n + 1 AS ?v) WHERE {}"
+    formatted = sparqlib.format_query(query)
+    assert formatted.startswith("SELECT (?a # note\n")

@@ -48,7 +48,7 @@ EXPECTED_FORMATTED = (
     "    {\n"
     "      ?search_result_uri ?predicate ?match\n"
     "      BIND (100 AS ?w)\n"
-    '      FILTER (LCASE(?match)= "$term")\n'
+    '      FILTER (LCASE(?match) = "$term")\n'
     "    }\n"
     "    UNION {\n"
     "      ?search_result_uri ?predicate ?match\n"

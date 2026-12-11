@@ -343,6 +343,10 @@ class IterativeTreeVisitor:
             self._trim_trailing_space()
             self._no_space_after = False
             self._parts.append(f" {token.value} ")
+        elif token.type == "UNARY_OPERATOR":
+            # Keep any space before a unary sign ("?a * -?b", not "?a*-?b").
+            self._no_space_after = False
+            self._parts.append(token.value)
         elif token.type == "RAW":
             first_char = token.value[0] if token.value else ""
             if first_char in self._NO_SPACE_BEFORE:
@@ -789,10 +793,12 @@ class SparqlSerializer(IterativeTreeVisitor):
             self._parts.append(token_value)
             self._no_space_after = False
             self._parts.append(" ")
+        elif token.type == "UNARY_OPERATOR":
+            # Keep any space before a unary sign ("?a * -?b", not "?a*-?b").
+            self._no_space_after = False
+            self._parts.append(token_value)
         elif token.type == "BINARY_OPERATOR":
-            # Binary + and - in additive expressions: always " op " so the
-            # operator cannot merge with a following number (see
-            # _additive_expression_enter).
+            # Binary operators are always " op " (see _push_binary_operands).
             self._trim_trailing_space()
             self._no_space_after = False
             if self._at_line_start():
@@ -2128,91 +2134,27 @@ class SparqlSerializer(IterativeTreeVisitor):
     def _conditional_or_expression_enter(
         self, tree: Tree[Any], context: dict[str, Any]
     ) -> bool:
-        for i in range(len(tree.children) - 1, -1, -1):
-            child = tree.children[i]
-            if isinstance(child, Token):
-                self._stack.append(
-                    (
-                        Token("RAW", self._raw_token_value(child.value)),
-                        TraversalPhase.ENTER,
-                        context,
-                    )
-                )
-            else:
-                self._stack.append((child, TraversalPhase.ENTER, context))
-        return True
+        return self._push_binary_operands(tree, context)
 
     def _conditional_and_expression_enter(
         self, tree: Tree[Any], context: dict[str, Any]
     ) -> bool:
-        for i in range(len(tree.children) - 1, -1, -1):
-            child = tree.children[i]
-            if isinstance(child, Token):
-                self._stack.append(
-                    (
-                        Token("RAW", self._raw_token_value(child.value)),
-                        TraversalPhase.ENTER,
-                        context,
-                    )
-                )
-            else:
-                self._stack.append((child, TraversalPhase.ENTER, context))
-        return True
+        return self._push_binary_operands(tree, context)
 
     def _relational_expression_enter(
         self, tree: Tree[Any], context: dict[str, Any]
     ) -> bool:
-        for i in range(len(tree.children) - 1, -1, -1):
-            child = tree.children[i]
-            if isinstance(child, Token):
-                self._stack.append(
-                    (
-                        Token("RAW", self._raw_token_value(child.value)),
-                        TraversalPhase.ENTER,
-                        context,
-                    )
-                )
-            else:
-                self._stack.append((child, TraversalPhase.ENTER, context))
-        return True
+        return self._push_binary_operands(tree, context)
 
     def _additive_expression_enter(
         self, tree: Tree[Any], context: dict[str, Any]
     ) -> bool:
-        for i in range(len(tree.children) - 1, -1, -1):
-            child = tree.children[i]
-            if isinstance(child, Token):
-                if child.type in ("PLUS", "MINUS"):
-                    # Binary + and - are written with a space on each side. Without
-                    # it, "?o + 100" would come out as "?o+100", which SPARQL's
-                    # longest-match tokenisation reads as ?o and the literal +100.
-                    self._stack.append(
-                        (
-                            Token("BINARY_OPERATOR", child.value),
-                            TraversalPhase.ENTER,
-                            context,
-                        )
-                    )
-                else:
-                    self._stack.append(
-                        (Token("RAW", child.value), TraversalPhase.ENTER, context)
-                    )
-            else:
-                self._stack.append((child, TraversalPhase.ENTER, context))
-        return True
+        return self._push_binary_operands(tree, context)
 
     def _multiplicative_expression_enter(
         self, tree: Tree[Any], context: dict[str, Any]
     ) -> bool:
-        for i in range(len(tree.children) - 1, -1, -1):
-            child = tree.children[i]
-            if isinstance(child, Token):
-                self._stack.append(
-                    (Token("RAW", child.value), TraversalPhase.ENTER, context)
-                )
-            else:
-                self._stack.append((child, TraversalPhase.ENTER, context))
-        return True
+        return self._push_binary_operands(tree, context)
 
     def _unary_expression_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         for i in range(len(tree.children) - 1, -1, -1):
@@ -2225,7 +2167,44 @@ class SparqlSerializer(IterativeTreeVisitor):
                     # "- 1" must keep its space: "-1" is the literal -1, a
                     # different parse tree under SPARQL's longest-match lexing.
                     value += " "
-                self._stack.append((Token("RAW", value), TraversalPhase.ENTER, context))
+                self._stack.append(
+                    (Token("UNARY_OPERATOR", value), TraversalPhase.ENTER, context)
+                )
+            else:
+                self._stack.append((child, TraversalPhase.ENTER, context))
+        return True
+
+    def _push_binary_operands(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
+        """Push an expression whose tokens are all binary operators.
+
+        Every operator (||, &&, =, <, IN, NOT IN, +, -, *, /) is written with
+        one space on each side, so it reads clearly and cannot merge with its
+        neighbours (for example "?o+100", which reads as ?o and the literal +100).
+        """
+        for i in range(len(tree.children) - 1, -1, -1):
+            child = tree.children[i]
+            if isinstance(child, Token):
+                self._stack.append(
+                    (
+                        Token("BINARY_OPERATOR", child.value),
+                        TraversalPhase.ENTER,
+                        context,
+                    )
+                )
+            elif isinstance(child, Tree) and child.data in (
+                "numeric_literal_positive",
+                "numeric_literal_negative",
+            ):
+                # In "?o +1" the signed number stands where an operator would.
+                # Space it the same way, so it does not run into "?o".
+                literal = _safe_get_child(child, 0, Token, child.data)
+                self._stack.append(
+                    (
+                        Token("BINARY_OPERATOR", literal.value),
+                        TraversalPhase.ENTER,
+                        context,
+                    )
+                )
             else:
                 self._stack.append((child, TraversalPhase.ENTER, context))
         return True
@@ -2284,7 +2263,10 @@ class SparqlSerializer(IterativeTreeVisitor):
         for i in range(len(tree.children) - 1, -1, -1):
             child = tree.children[i]
             if isinstance(child, Token):
-                token_value = self._raw_token_value(child.value)
+                if child.type == "NIL":
+                    token_value = "() "  # "( )" in the source is still "()"
+                else:
+                    token_value = self._raw_token_value(child.value)
                 self._stack.append(
                     (Token("RAW", token_value), TraversalPhase.ENTER, context)
                 )

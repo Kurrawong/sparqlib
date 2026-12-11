@@ -61,17 +61,17 @@ WHERE {
     }
     {
       ?search_result_uri ?predicate ?match
-      BIND (100  AS ?w) 
-      FILTER (LCASE(?match)= "$term")
+      BIND (100 AS ?w)
+      FILTER (LCASE(?match) = "$term")
     }
     UNION {
       ?search_result_uri ?predicate ?match
-      BIND (20  AS ?w) 
+      BIND (20 AS ?w)
       FILTER (REGEX(?match, "^$term", "i"))
     }
     UNION {
       ?search_result_uri ?predicate ?match
-      BIND (10  AS ?w) 
+      BIND (10 AS ?w)
       FILTER (REGEX(?match, "$term", "i"))
     }
   }

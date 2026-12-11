@@ -23,7 +23,6 @@ _START_RULES: tuple[StartRule, ...] = ("unit", "query_unit", "update_unit")
 _ALGORITHMS: tuple[ParserAlgorithm, ...] = ("lalr", "earley")
 
 
-@cache
 def get_parser(start: StartRule = "unit", algorithm: ParserAlgorithm = "lalr") -> Lark:
     """Return the Lark parser for a start rule and algorithm.
 
@@ -42,6 +41,13 @@ def get_parser(start: StartRule = "unit", algorithm: ParserAlgorithm = "lalr") -
         raise ValueError(
             f"Unknown parser algorithm: {algorithm!r}. Must be one of {_ALGORITHMS}"
         )
+    return _build_parser(start, algorithm)
+
+
+@cache
+def _build_parser(start: StartRule, algorithm: ParserAlgorithm) -> Lark:
+    # Cached on positional arguments only, so get_parser("unit") and
+    # get_parser("unit", "lalr") share one parser.
     return Lark(grammar, start=start, parser=algorithm, propagate_positions=True)
 
 

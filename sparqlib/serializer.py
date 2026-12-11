@@ -279,12 +279,14 @@ class IterativeTreeVisitor:
         return None
 
     def _trim_trailing_space(self) -> None:
-        """Removes trailing spaces from the last non-empty part."""
+        """Removes trailing spaces from the output, across as many parts as needed."""
         for i in range(len(self._parts) - 1, -1, -1):
             part = self._parts[i]
-            if part:
-                if part.endswith(" "):
-                    self._parts[i] = part.rstrip(" ")
+            if not part:
+                continue
+            stripped = part.rstrip(" ")
+            self._parts[i] = stripped
+            if stripped:
                 break
 
     def _handle_tree(
@@ -748,7 +750,19 @@ class SparqlSerializer(IterativeTreeVisitor):
             self._emit_anchored_comments_for_token(token)
 
         token_value = self._format_keyword_value(token.value)
-        if token.type == "DOT_NEWLINE":
+        if token.type == "NIL":
+            # NIL may contain whitespace or newlines in the source ("( \n)"), so
+            # always write it as "()", separated from the previous term.
+            last_char = self._last_char()
+            if (
+                last_char is not None
+                and not last_char.isspace()
+                and last_char not in self._NO_SPACE_AFTER
+            ):
+                self._parts.append(" ")
+            self._parts.append("() ")
+            self._no_space_after = False
+        elif token.type == "DOT_NEWLINE":
             self._no_space_after = False
             # Some serializer-injected DOT_NEWLINE tokens include a leading space
             # (e.g. " .\n"). If the previous emitter already ended with whitespace
@@ -834,7 +848,9 @@ class SparqlSerializer(IterativeTreeVisitor):
             first_char = token_value[0] if token_value else ""
             should_suppress_leading_space = first_char in self._NO_SPACE_BEFORE
 
-            if should_suppress_leading_space:
+            # A token that starts a new line must not leave a space on the line
+            # before it.
+            if should_suppress_leading_space or token_value.startswith("\n"):
                 self._trim_trailing_space()
 
             self._parts.append(token_value)
@@ -2071,6 +2087,7 @@ class SparqlSerializer(IterativeTreeVisitor):
         self._parts.append("(")
 
     def _collection_path_exit(self, tree: Tree[Any], context: dict[str, Any]) -> None:
+        self._trim_trailing_space()
         self._parts.append(") ")
 
     def _blank_node_property_list_path_enter(
@@ -2091,6 +2108,7 @@ class SparqlSerializer(IterativeTreeVisitor):
         self._parts.append("(")
 
     def _collection_exit(self, tree: Tree[Any], context: dict[str, Any]) -> None:
+        self._trim_trailing_space()
         self._parts.append(") ")
 
     def _blank_node_property_list_enter(
@@ -2378,14 +2396,21 @@ class SparqlSerializer(IterativeTreeVisitor):
     def _group_condition_expression_as_var_enter(
         self, tree: Tree[Any], context: dict[str, Any]
     ) -> bool:
-        for i in range(len(tree.children) - 1, -1, -1):
-            child = tree.children[i]
-            if isinstance(child, Token):
-                self._stack.append(
-                    (Token("RAW", child.value), TraversalPhase.ENTER, context)
-                )
-            else:
-                self._stack.append((child, TraversalPhase.ENTER, context))
+        # group_condition_expression_as_var: "(" expression ( AS var )? ")"
+        # Written as "(expression AS ?var) " so it reads like SELECT and BIND.
+        expression = _safe_get_child(tree, 1, Tree, "group_condition.expression")
+        self._parts.append("(")
+        self._stack.append((Token("RAW", ") "), TraversalPhase.ENTER, context))
+        if len(tree.children) == 5:
+            as_token = _safe_get_child(tree, 2, Token, "group_condition.as")
+            var = _safe_get_child(tree, 3, Tree, "group_condition.var")
+            as_value = self._format_keyword_value(as_token.value)
+            self._stack.append((var, TraversalPhase.ENTER, context))
+            self._stack.append(
+                (Token("RAW", f"{as_value} "), TraversalPhase.ENTER, context)
+            )
+            self._stack.append((Token("SPACE", ""), TraversalPhase.ENTER, context))
+        self._stack.append((expression, TraversalPhase.ENTER, context))
         return True
 
     def _group_condition_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:

@@ -191,7 +191,10 @@ def get_data_block_value(data_block_value: Tree[Any]) -> str:
     if value.data == "iri":
         return get_iri(value)
 
-    elif value.data in ("rdf_literal", "numeric_literal", "boolean_literal"):
+    elif value.data == "boolean_literal":
+        return get_rdf_literal(value).lower()  # "TRUE" is written "true"
+
+    elif value.data in ("rdf_literal", "numeric_literal"):
         return get_rdf_literal(value)
 
     elif value.data == "undef":
@@ -2387,7 +2390,8 @@ class SparqlSerializer(IterativeTreeVisitor):
     def _boolean_literal_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         child_tree = _safe_get_child(tree, 0, Tree, "boolean_literal")
         val = _safe_get_child(child_tree, 0, Token, "boolean_literal.value")
-        self._parts.append(f"{val.value} ")
+        # Matched case-insensitively ("TRUE"); written as the spec does.
+        self._parts.append(f"{val.value.lower()} ")
         return True
 
     def _blank_node_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:

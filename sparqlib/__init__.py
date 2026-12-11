@@ -396,7 +396,11 @@ def parse(
     and updates without heuristic guessing.
 
     :param query: Input SPARQL query or update string.
-    :param parser_type: Optional parser type. If None, tries both parsers.
+    :param parser_type: Optional parser type. If None, the unified grammar parses
+        either a query or an update.
+    :param preserve_comments: Whether to record the source on the tree, so that
+        serializing it with ``SparqlSerializer(preserve_comments=True)`` puts the
+        comments back. The tree itself has no comment nodes.
     :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: The parsed AST as a lark.Tree.
     :raises SparqlSyntaxError: If the query has a syntax error.
@@ -416,6 +420,9 @@ def parse_query(
     This is a convenience function equivalent to parse(query, "sparql").
 
     :param query: Input SPARQL query string.
+    :param preserve_comments: Whether to record the source on the tree, so that
+        serializing it with ``SparqlSerializer(preserve_comments=True)`` puts the
+        comments back. The tree itself has no comment nodes.
     :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: The parsed AST as a lark.Tree.
     :raises SparqlSyntaxError: If the query has a syntax error.
@@ -439,6 +446,9 @@ def parse_update(
     This is a convenience function equivalent to parse(query, "sparql_update").
 
     :param query: Input SPARQL update string.
+    :param preserve_comments: Whether to record the source on the tree, so that
+        serializing it with ``SparqlSerializer(preserve_comments=True)`` puts the
+        comments back. The tree itself has no comment nodes.
     :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: The parsed AST as a lark.Tree.
     :raises SparqlSyntaxError: If the update has a syntax error.

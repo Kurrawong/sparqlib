@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from functools import cache
 from importlib.resources import files
 from typing import Any
 
@@ -32,12 +33,13 @@ _COMMENT_LEXER_GRAMMAR = (
     _GRAMMAR.replace("%ignore /[ \\t\\n]/+ | COMMENT", "%ignore /[ \\t\\n]/+")
     + "\ncomment_unit: (COMMENT | unit)*\n"
 )
-_COMMENT_LEXER = Lark(
-    _COMMENT_LEXER_GRAMMAR,
-    start="comment_unit",
-    propagate_positions=True,
-    lexer="basic",
-)
+
+
+@cache
+def _comment_lexer() -> Lark:
+    """Build the comment lexer on first use, so importing sparqlib stays fast."""
+    return Lark(_COMMENT_LEXER_GRAMMAR, start="comment_unit", lexer="basic")
+
 
 _CLOSERS = ("}", ")", "]")
 _WHITESPACE = re.compile(r"\s+")
@@ -144,7 +146,7 @@ def reinsert_comments(source: str, formatted: str, indent: str = "  ") -> str:
 
 def _lex(text: str) -> list[_Lexeme]:
     lexemes = []
-    for token in _COMMENT_LEXER.lex(text):
+    for token in _comment_lexer().lex(text):
         start = token.start_pos or 0
         end = token.end_pos if token.end_pos is not None else start + len(token)
         lexemes.append(_Lexeme(_key(token), start, end, str(token)))

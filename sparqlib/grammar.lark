@@ -465,9 +465,9 @@ BLANK_NODE_LABEL: "_:" ( PN_CHARS_U | /[0-9]/ ) ((PN_CHARS|".")* PN_CHARS)?
 
 PREFIX: /PREFIX/i
 
-TRUE: "true"
+TRUE: /true/i
 
-FALSE: "false"
+FALSE: /false/i
 
 LEFT_PARENTHESIS: "("
 

@@ -115,15 +115,16 @@ For advanced usage with the AST:
 import sparqlib
 from sparqlib.serializer import SparqlSerializer
 
-tree = sparqlib.parse_query(query)  # comments are attached to the tree
+tree = sparqlib.parse_query(query)  # records the source, for its comments
 serializer = SparqlSerializer()
 result = serializer.visit_topdown(tree)
 print(result)
 ```
 
-`sparqlib.parse`, `parse_query` and `parse_update` attach comments to the tree. A raw
-Lark parser from `sparqlib.parser.get_parser` does not, so its trees serialize without
-comments.
+`sparqlib.parse`, `parse_query` and `parse_update` record the query's source on the
+tree, and the serializer uses it to put the comments back; the tree itself has no
+comment nodes. A raw Lark parser from `sparqlib.parser.get_parser` records nothing, so
+its trees serialize without comments.
 
 ## Features
 
@@ -154,6 +155,9 @@ built on first use and reused for the rest of the process, including across thre
 The module-level `sparql_parser`, `sparql_query_parser` and `sparql_update_parser`
 objects have been removed. Use `get_parser("unit")`, `get_parser("query_unit")` and
 `get_parser("update_unit")` instead.
+
+Parse trees no longer carry source positions (`tree.meta.line`, `start_pos` and so on):
+recording them roughly doubled parse time and nothing in sparqlib reads them.
 
 ### Iterative Stack-Based Serializer
 

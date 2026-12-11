@@ -53,8 +53,9 @@ def get_parser(start: StartRule = "unit", algorithm: ParserAlgorithm = "lalr") -
         with _parsers_lock:
             parser = _parsers.get(key)
             if parser is None:
-                parser = Lark(
-                    grammar, start=start, parser=algorithm, propagate_positions=True
-                )
+                # No propagate_positions: nothing reads node positions (comments
+                # are realigned from the source text), and recording them
+                # roughly doubles parse time.
+                parser = Lark(grammar, start=start, parser=algorithm)
                 _parsers[key] = parser
     return parser

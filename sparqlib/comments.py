@@ -33,8 +33,12 @@ class RawComment:
 
 
 def _pos_start(token: Token) -> int | None:
-    # Lark versions differ in which attributes are present.
-    return getattr(token, "start_pos", None) or getattr(token, "pos_in_stream", None)
+    # Lark versions differ in which attributes are present. Compare with None
+    # rather than using "or": position 0 (the first token) is falsy.
+    start = getattr(token, "start_pos", None)
+    if start is None:
+        start = getattr(token, "pos_in_stream", None)
+    return start
 
 
 def _pos_end(token: Token) -> int | None:

@@ -1,3 +1,3 @@
-Currently, not used or tested.
+These queries must be rejected. They are checked by `tests/test_parser_algorithms.py`.
 
-We may not need to handle these cases since we can just let Olis's upstream database engine to handle these kinds of syntax and query expression errors.
+sparqlib only checks the grammar. Some of these queries are grammatically valid but break SPARQL's variable scoping or grouping rules, which are checked after parsing. Those are marked as expected failures in the test, and we leave them to the upstream database engine.

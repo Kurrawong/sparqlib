@@ -119,18 +119,18 @@ def reinsert_comments(
     source: str,
     formatted: str,
     indent: str = "  ",
-    parser: tuple[StartRule, ParserAlgorithm] = ("unit", "lalr"),
+    parser_key: tuple[StartRule, ParserAlgorithm] = ("unit", "lalr"),
 ) -> str:
     """Return ``formatted`` with the comments of ``source`` put back in place.
 
     :param source: The original query text, with its comments.
     :param formatted: The same query formatted without comments.
     :param indent: The indentation string used for one level.
-    :param parser: ``(start, algorithm)`` of the parser whose lexer to reuse.
+    :param parser_key: ``(start, algorithm)`` of the parser whose lexer to reuse.
     """
     if "#" not in source:
         return formatted  # no comments: skip the (slow) lexer
-    lexer = _comment_lexer(*parser)
+    lexer = _comment_lexer(*parser_key)
     source_tokens, comments = _lex_source(source, lexer)
     if not comments:
         return formatted
@@ -188,7 +188,7 @@ def reinsert_comments(
 def _lex(text: str, lexer: BasicLexer | None = None) -> list[_Lexeme]:
     lexemes = []
     state = LexerState(TextSlice.cast_from(text))
-    for token in (lexer or _comment_lexer()).lex(state, None):
+    for token in (lexer or _comment_lexer("unit", "lalr")).lex(state, None):
         start = token.start_pos or 0
         end = token.end_pos if token.end_pos is not None else start + len(token)
         lexemes.append(_Lexeme(_key(token), start, end, str(token)))

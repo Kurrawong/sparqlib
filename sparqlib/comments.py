@@ -42,6 +42,17 @@ _COMMENT_LEXER = Lark(
 _CLOSERS = ("}", ")", "]")
 _WHITESPACE = re.compile(r"\s+")
 _SPACED_EMPTY_BRACES = re.compile(r"\{\s+\}")
+_EMPTY_BLOCK_SCANNER = re.compile(
+    r'"""(?:[^"\\]|\\.|"(?!""))*"""'
+    r"|'''(?:[^'\\]|\\.|'(?!''))*'''"
+    r'|"(?:[^"\\\n]|\\.)*"'
+    r"|'(?:[^'\\\n]|\\.)*'"
+    r"|<[^<>\"{}|^`\\\x00-\x20]*>"
+    r"|#[^\n]*"
+    r"|\\."
+    r"|(?P<empty>\{\s+\})",
+    re.DOTALL,
+)
 
 
 @dataclass(frozen=True)
@@ -83,6 +94,8 @@ def reinsert_comments(source: str, formatted: str, indent: str = "  ") -> str:
     :param formatted: The same query formatted without comments.
     :param indent: The indentation string used for one level.
     """
+    if "#" not in source:
+        return formatted  # no comments: skip the (slow) lexer
     source_tokens, comments = _lex_source(source)
     if not comments:
         return formatted
@@ -265,7 +278,9 @@ def _fill_gap(
         for v in before_next:
             out += f"\n{cont}{v}"
         if k < n and tokens[k].value in _CLOSERS:
-            # An empty block that now holds comments: close it on its own line.
+            # The comments end the line, so the closer ("}" of a block that only
+            # holds comments, or ")" / "]" after a commented last item) goes on
+            # a line of its own at the indent of the line that opened it.
             return out + f"\n{next_indent}"
         return out + f"\n{cont}"
 
@@ -294,16 +309,11 @@ def _fill_gap(
 def collapse_empty_braces(text: str) -> str:
     """Write every empty block as "{}", however its handler laid it out.
 
-    Works on lexer tokens, so braces inside strings or IRIs are never touched.
+    A single regex pass: strings, IRIs, comments and escapes are matched first
+    and kept as they are, so a "{ }" inside them is never touched.
     """
     if not _SPACED_EMPTY_BRACES.search(text):
-        return text  # the common case: skip the (slow) lexer
-    tokens = _lex(text)
-    pieces: list[str] = []
-    last = 0
-    for prev, token in zip(tokens, tokens[1:], strict=False):
-        if prev.value == "{" and token.value == "}":
-            pieces.append(text[last : prev.end])
-            last = token.start  # drop the whitespace between "{" and "}"
-    pieces.append(text[last:])
-    return "".join(pieces)
+        return text
+    return _EMPTY_BLOCK_SCANNER.sub(
+        lambda m: "{}" if m.lastgroup == "empty" else m.group(), text
+    )

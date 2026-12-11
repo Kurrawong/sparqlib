@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from lark import Token, Tree
 
-from sparqlib.parser import sparql_query_parser
+from sparqlib.parser import get_parser
 from sparqlib.serializer import SparqlSerializer
 
 
@@ -50,7 +50,7 @@ class ExtendedSerializer(SparqlSerializer):
 def test_subclass_can_override_handler():
     """Verify a subclass can override existing handlers."""
     query = "SELECT ?x WHERE { ?x ?p ?o }"
-    tree = sparql_query_parser.parse(query)
+    tree = get_parser("query_unit").parse(query)
 
     # Base serializer should produce lowercase variables
     base_ser = SparqlSerializer()
@@ -71,7 +71,7 @@ def test_base_class_unaffected_by_subclass():
     instantiation.
     """
     query = "SELECT ?x WHERE { ?s ?p ?o }"
-    tree = sparql_query_parser.parse(query)
+    tree = get_parser("query_unit").parse(query)
 
     # First create a custom serializer (this will populate _handler_cache for
     # CustomSerializer)
@@ -91,7 +91,7 @@ def test_base_class_unaffected_by_subclass():
 def test_multiple_subclasses_independent():
     """Verify multiple subclasses have independent handler maps."""
     query = "SELECT * WHERE { ?s ?p () }"  # Query with NIL
-    tree = sparql_query_parser.parse(query)
+    tree = get_parser("query_unit").parse(query)
 
     custom_ser = CustomSerializer()
     extended_ser = ExtendedSerializer()

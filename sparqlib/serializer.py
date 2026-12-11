@@ -6,6 +6,8 @@ from typing import Any, TypedDict
 
 from lark import Token, Tree
 
+from sparqlib.comments import reinsert_comments, source_of
+
 
 class SerializerError(Exception):
     """Raised when the serializer encounters an unexpected tree structure."""
@@ -524,60 +526,16 @@ class SparqlSerializer(IterativeTreeVisitor):
         super().__init__()
         self._preserve_comments: bool = preserve_comments
         self._indent_str: str = indent
-        self._comment_map: dict[Any, Any] | None = None
-        self._comment_token_id_to_index: dict[int, int] = {}
-        self._emitted_comment_indices: set[int] = set()
-        self._inline_after_token: dict[int, list[str]] = {}
-        self._inline_after_open_brace: dict[int, list[str]] = {}
-        self._inline_after_close_paren: dict[int, list[str]] = {}
-        self._open_brace_index: int = 0
-        self._close_paren_index: int = 0
-        self._pending_inline_comments_before_semicolon: list[str] | None = None
 
     def visit_topdown(self, tree: Tree[Any]) -> str:
-        # Reset comment state per-visit.
-        self._comment_map = None
-        self._comment_token_id_to_index = {}
-        self._emitted_comment_indices = set()
-        self._inline_after_token = {}
-        self._inline_after_open_brace = {}
-        self._inline_after_close_paren = {}
-        self._open_brace_index = 0
-        self._close_paren_index = 0
-        self._pending_inline_comments_before_semicolon = None
-
-        if self._preserve_comments and hasattr(tree, "meta"):
-            comment_map = getattr(tree.meta, "sparql_comments", None)
-            token_ids = getattr(tree.meta, "sparql_comment_token_ids", None)
-            if isinstance(comment_map, dict) and isinstance(token_ids, list):
-                self._comment_map = comment_map
-                self._comment_token_id_to_index = {
-                    int(token_id): i for i, token_id in enumerate(token_ids)
-                }
-            inline_after_token = getattr(
-                tree.meta, "sparql_inline_comments_after_token", None
-            )
-            if isinstance(inline_after_token, dict):
-                self._inline_after_token = inline_after_token
-            inline_after_open_brace = getattr(
-                tree.meta, "sparql_inline_comments_after_open_brace", None
-            )
-            if isinstance(inline_after_open_brace, dict):
-                self._inline_after_open_brace = inline_after_open_brace
-            inline_after_close_paren = getattr(
-                tree.meta, "sparql_inline_comments_after_close_paren", None
-            )
-            if isinstance(inline_after_close_paren, dict):
-                self._inline_after_close_paren = inline_after_close_paren
-
         super().visit_topdown(tree)
-
-        # Emit any EOF-anchored comments at the end (safe boundary).
-        if self._preserve_comments and isinstance(self._comment_map, dict):
-            eof_comments = self._comment_map.get("eof", [])
-            if eof_comments:
-                self._emit_comment_lines(eof_comments)
-
+        if self._preserve_comments:
+            # Comments are put back into the formatted text afterwards, matched
+            # to the tokens they were next to in the source (see comments.py).
+            source = source_of(tree)
+            if source is not None:
+                formatted = reinsert_comments(source, self.result, self._indent_str)
+                self._parts = [formatted]
         return self.result
 
     def _peek_next_enter_node(self) -> Tree[Any] | Token | None:
@@ -585,64 +543,6 @@ class SparqlSerializer(IterativeTreeVisitor):
             if phase == TraversalPhase.ENTER:
                 return node
         return None
-
-    def _emit_inline_comments_after_token(self, token: Token) -> None:
-        if not self._preserve_comments:
-            return
-        idx = self._comment_token_id_to_index.get(id(token))
-        if idx is None:
-            return
-        comments = self._inline_after_token.get(idx)
-        if not comments:
-            return
-
-        # If the next emitted node is a serializer-injected semicolon delimiter,
-        # delay emitting the inline comment so it can appear after the semicolon:
-        #   ... obj ; # comment
-        # rather than:
-        #   ... obj # comment
-        #   ;
-        next_node = self._peek_next_enter_node()
-        if self._pending_inline_comments_before_semicolon is None and (
-            (
-                isinstance(next_node, Token)
-                and next_node.type == "RAW"
-                and isinstance(next_node.value, str)
-                and next_node.value.startswith(";")
-                and "\n" in next_node.value
-            )
-            or (
-                isinstance(next_node, Tree)
-                and next_node.data == "property_list_path_not_empty_other"
-            )
-        ):
-            self._pending_inline_comments_before_semicolon = list(comments)
-            return
-
-        # Inline comments must end the line.
-        self._trim_trailing_space()
-        for c in comments:
-            self._parts.append(f" {c}")
-        self._parts.append("\n")
-        self._no_space_after = False
-
-    def _emit_inline_comments_after_close_paren(self) -> bool:
-        """Emit inline comments that were originally after ')'.
-
-        Returns True if it emitted (and thus already handled line termination).
-        """
-        if not self._preserve_comments:
-            return False
-        self._close_paren_index += 1
-        comments = self._inline_after_close_paren.get(self._close_paren_index)
-        if not comments:
-            return False
-        self._trim_trailing_space()
-        for c in comments:
-            self._parts.append(f" {c}")
-        self._parts.append("\n")
-        self._no_space_after = False
-        return True
 
     def _emit_comment_lines(self, comments: list[str]) -> None:
         """Emit comment lines at a safe boundary (start-of-line)."""
@@ -694,19 +594,6 @@ class SparqlSerializer(IterativeTreeVisitor):
         # After emitting full lines, suppress any pending space.
         self._no_space_after = False
 
-    def _emit_anchored_comments_for_token(self, token: Token) -> None:
-        if not self._preserve_comments or not isinstance(self._comment_map, dict):
-            return
-
-        idx = self._comment_token_id_to_index.get(id(token))
-        if idx is None or idx in self._emitted_comment_indices:
-            return
-
-        comments = self._comment_map.get(idx)
-        if isinstance(comments, list) and comments:
-            self._emit_comment_lines(comments)
-        self._emitted_comment_indices.add(idx)
-
     def _format_keyword_value(self, value: str) -> str:
         stripped = value.strip()
         if not stripped:
@@ -729,18 +616,10 @@ class SparqlSerializer(IterativeTreeVisitor):
         return last_char is None or last_char == "\n"
 
     def _open_brace(self) -> None:
-        self._open_brace_index += 1
-        inline = self._inline_after_open_brace.get(self._open_brace_index, [])
-
         if self._at_line_start():
-            self._parts.append(f"{self._indent_prefix()}{{")
+            self._parts.append(f"{self._indent_prefix()}{{\n")
         else:
-            self._parts.append("{")
-
-        if inline:
-            for c in inline:
-                self._parts.append(f" {c}")
-        self._parts.append("\n")
+            self._parts.append("{\n")
 
     def _raw_token_value(self, value: str) -> str:
         """Converts a token value to a string with appropriate spacing."""
@@ -752,11 +631,11 @@ class SparqlSerializer(IterativeTreeVisitor):
 
     def _handle_token(self, token: Token) -> None:
         """Handles a Token by appending its value to the result parts."""
-        if self._preserve_comments:
-            if token.type == "COMMENT":
-                self._emit_comment_lines([token.value])
-                return
-            self._emit_anchored_comments_for_token(token)
+        if token.type == "COMMENT":
+            # A COMMENT token placed in the tree by hand (source comments are
+            # reinserted after formatting, see visit_topdown).
+            self._emit_comment_lines([token.value])
+            return
 
         token_value = self._format_keyword_value(token.value)
         if token.type == "NIL":
@@ -812,42 +691,6 @@ class SparqlSerializer(IterativeTreeVisitor):
             else:
                 self._parts.append(f" {token_value} ")
         elif token.type == "RAW":
-            if (
-                self._pending_inline_comments_before_semicolon
-                and isinstance(token_value, str)
-                and token_value.startswith(";")
-                and "\n" in token_value
-            ):
-                head, tail = token_value.split("\n", 1)
-                self._parts.append(head)
-                for c in self._pending_inline_comments_before_semicolon:
-                    self._parts.append(f" {c}")
-                self._parts.append("\n")
-                if tail:
-                    self._parts.append(tail)
-                self._pending_inline_comments_before_semicolon = None
-                self._no_space_after = False
-                return
-
-            # Special case: RAW ')' is commonly used by handlers instead of the
-            # original token. If there's an inline comment that was after ')',
-            # emit it here.
-            if token_value in (")", ") ", ")\n"):
-                # Emit the ')' itself.
-                self._trim_trailing_space()
-                self._parts.append(")")
-                emitted = self._emit_inline_comments_after_close_paren()
-                if emitted:
-                    # Swallow any trailing space/newline that would have come from RAW.
-                    return
-                # If original RAW included newline, keep it; otherwise keep trailing
-                # space if present.
-                if token_value.endswith("\n"):
-                    self._parts.append("\n")
-                elif token_value.endswith(" "):
-                    self._parts.append(" ")
-                return
-
             first_char = token_value[0] if token_value else ""
             if first_char in self._NO_SPACE_BEFORE:
                 self._trim_trailing_space()
@@ -875,9 +718,6 @@ class SparqlSerializer(IterativeTreeVisitor):
             else:
                 self._no_space_after = False
                 self._parts.append(" ")
-
-        if self._preserve_comments:
-            self._emit_inline_comments_after_token(token)
 
     def _build_handler_map(self) -> dict[str, TreeHandler]:
         """Builds a map of tree node types to their respective handlers.
@@ -1226,7 +1066,6 @@ class SparqlSerializer(IterativeTreeVisitor):
     def _delete_clause_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         delete_token = self._find_token(tree, "DELETE")
         if delete_token:
-            self._emit_anchored_comments_for_token(delete_token)
             self._trim_trailing_space()
             if not self._at_line_start():
                 self._parts.append("\n")
@@ -1242,7 +1081,6 @@ class SparqlSerializer(IterativeTreeVisitor):
     def _insert_clause_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         insert_token = self._find_token(tree, "INSERT")
         if insert_token:
-            self._emit_anchored_comments_for_token(insert_token)
             self._trim_trailing_space()
             if not self._at_line_start():
                 self._parts.append("\n")
@@ -1259,7 +1097,6 @@ class SparqlSerializer(IterativeTreeVisitor):
         # using_clause: USING ( iri | NAMED iri ), always on its own line.
         using_token = tree.children[0]
         assert isinstance(using_token, Token)
-        self._emit_anchored_comments_for_token(using_token)
         self._trim_trailing_space()
         if not self._at_line_start():
             self._parts.append("\n")
@@ -1314,7 +1151,6 @@ class SparqlSerializer(IterativeTreeVisitor):
         """
         graph_token = tree.children[0]
         assert isinstance(graph_token, Token)
-        self._emit_anchored_comments_for_token(graph_token)
         self._trim_trailing_space()
         if not self._at_line_start():
             self._parts.append("\n")
@@ -1409,7 +1245,6 @@ class SparqlSerializer(IterativeTreeVisitor):
             base_node = _safe_get_child(base_decl, 0, Tree, "base_decl")
             base_token = _safe_get_child(base_node, 0, Token, "base")
             iriref_token = _safe_get_child(base_decl, 1, Token, "base_decl.iriref")
-            self._emit_anchored_comments_for_token(base_token)
             base_value = self._format_keyword_value(base_token.value)
             self._parts.append(f"{base_value} {iriref_token.value}\n")
 
@@ -1421,7 +1256,6 @@ class SparqlSerializer(IterativeTreeVisitor):
             )
             pname_ns_token = _safe_get_child(pname_ns_node, 0, Token, "pname_ns")
             iriref_token = _safe_get_child(prefix_decl, 2, Token, "prefix_decl.iriref")
-            self._emit_anchored_comments_for_token(prefix_token)
             prefix_value = self._format_keyword_value(prefix_token.value)
             self._parts.append(
                 f"{prefix_value} {pname_ns_token.value} {iriref_token.value}\n"
@@ -1472,7 +1306,6 @@ class SparqlSerializer(IterativeTreeVisitor):
     def _where_clause_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         where_token = self._find_token(tree, "WHERE")
         if where_token:
-            self._emit_anchored_comments_for_token(where_token)
             self._trim_trailing_space()
             where_value = self._format_keyword_value(where_token.value)
             if self._at_line_start():
@@ -1501,11 +1334,9 @@ class SparqlSerializer(IterativeTreeVisitor):
             self._parts.append("\n")
 
         if from_token:
-            self._emit_anchored_comments_for_token(from_token)
             from_value = self._format_keyword_value(from_token.value)
             self._parts.append(f"{from_value} ")
         if named_token:
-            self._emit_anchored_comments_for_token(named_token)
             named_value = self._format_keyword_value(named_token.value)
             self._parts.append(f"{named_value} ")
 
@@ -1526,10 +1357,8 @@ class SparqlSerializer(IterativeTreeVisitor):
 
         prefix = ""
         if group_token:
-            self._emit_anchored_comments_for_token(group_token)
             prefix += f"{self._format_keyword_value(group_token.value)} "
         if by_token:
-            self._emit_anchored_comments_for_token(by_token)
             prefix += f"{self._format_keyword_value(by_token.value)} "
 
         # GROUP BY is a solution modifier and should always start on its own line.
@@ -1549,7 +1378,6 @@ class SparqlSerializer(IterativeTreeVisitor):
     def _having_clause_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         having_token = self._find_token(tree, "HAVING")
         if having_token:
-            self._emit_anchored_comments_for_token(having_token)
             self._trim_trailing_space()
             having_value = self._format_keyword_value(having_token.value)
             if self._at_line_start():
@@ -1569,10 +1397,8 @@ class SparqlSerializer(IterativeTreeVisitor):
 
         prefix = ""
         if order_token:
-            self._emit_anchored_comments_for_token(order_token)
             prefix += f"{self._format_keyword_value(order_token.value)} "
         if by_token:
-            self._emit_anchored_comments_for_token(by_token)
             prefix += f"{self._format_keyword_value(by_token.value)} "
 
         self._trim_trailing_space()
@@ -1731,9 +1557,7 @@ class SparqlSerializer(IterativeTreeVisitor):
     def _group_graph_pattern_enter(
         self, tree: Tree[Any], context: dict[str, Any]
     ) -> None:
-        self._open_brace_index += 1
-        inline = self._inline_after_open_brace.get(self._open_brace_index, [])
-        if self._is_empty_group_graph_pattern(tree) and not inline:
+        if self._is_empty_group_graph_pattern(tree):
             if self._stack and self._stack[-1][0] is tree:
                 node, phase, _ctx = self._stack[-1]
                 if phase == TraversalPhase.EXIT:
@@ -1748,10 +1572,6 @@ class SparqlSerializer(IterativeTreeVisitor):
             self._parts.append(f"{self._indent_prefix()}{{")
         else:
             self._parts.append("{")
-
-        if inline:
-            for c in inline:
-                self._parts.append(f" {c}")
         self._parts.append("\n")
         self._indent += 1
 
@@ -1827,8 +1647,6 @@ class SparqlSerializer(IterativeTreeVisitor):
         self, tree: Tree[Any], context: dict[str, Any]
     ) -> bool:
         optional_token = tree.children[0]
-        if isinstance(optional_token, Token):
-            self._emit_anchored_comments_for_token(optional_token)
         assert isinstance(optional_token, Token)
         optional_value = self._format_keyword_value(optional_token.value)
         self._parts.append(f"{self._indent_prefix()}{optional_value} ")
@@ -1839,8 +1657,6 @@ class SparqlSerializer(IterativeTreeVisitor):
         self, tree: Tree[Any], context: dict[str, Any]
     ) -> bool:
         minus_token = tree.children[0]
-        if isinstance(minus_token, Token):
-            self._emit_anchored_comments_for_token(minus_token)
         assert isinstance(minus_token, Token)
         minus_value = self._format_keyword_value(minus_token.value)
         self._parts.append(f"{self._indent_prefix()}{minus_value} ")
@@ -1851,8 +1667,6 @@ class SparqlSerializer(IterativeTreeVisitor):
         self, tree: Tree[Any], context: dict[str, Any]
     ) -> bool:
         graph_token = tree.children[0]
-        if isinstance(graph_token, Token):
-            self._emit_anchored_comments_for_token(graph_token)
         assert isinstance(graph_token, Token)
         graph_value = self._format_keyword_value(graph_token.value)
         self._parts.append(f"{self._indent_prefix()}{graph_value} ")
@@ -1900,8 +1714,6 @@ class SparqlSerializer(IterativeTreeVisitor):
 
     def _filter_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         filter_token = tree.children[0]
-        if isinstance(filter_token, Token):
-            self._emit_anchored_comments_for_token(filter_token)
         assert isinstance(filter_token, Token)
         filter_value = self._format_keyword_value(filter_token.value)
         self._parts.append(f"{self._indent_prefix()}{filter_value} ")
@@ -1914,7 +1726,6 @@ class SparqlSerializer(IterativeTreeVisitor):
         as_token = _safe_get_child(tree, 2, Token, "bind")
         var = _safe_get_child(tree, 3, Tree, "bind.var")
 
-        self._emit_anchored_comments_for_token(bind_token)
         bind_value = self._format_keyword_value(bind_token.value)
         as_value = self._format_keyword_value(as_token.value)
         self._parts.append(f"{self._indent_prefix()}{bind_value} (")
@@ -1930,8 +1741,6 @@ class SparqlSerializer(IterativeTreeVisitor):
 
     def _inline_data_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         values_token = tree.children[0]
-        if isinstance(values_token, Token):
-            self._emit_anchored_comments_for_token(values_token)
         assert isinstance(values_token, Token)
         values_value = self._format_keyword_value(values_token.value)
         self._parts.append(f"{self._indent_prefix()}{values_value} ")
@@ -1942,8 +1751,6 @@ class SparqlSerializer(IterativeTreeVisitor):
         if not tree.children:
             return True
         values_token = tree.children[0]
-        if isinstance(values_token, Token):
-            self._emit_anchored_comments_for_token(values_token)
         assert isinstance(values_token, Token)
         values_value = self._format_keyword_value(values_token.value)
         # A trailing VALUES clause follows the WHERE block: start a new line.
@@ -2002,14 +1809,7 @@ class SparqlSerializer(IterativeTreeVisitor):
         self, tree: Tree[Any], context: dict[str, Any]
     ) -> bool:
         self._indent += 1
-        if self._pending_inline_comments_before_semicolon:
-            self._parts.append(";")
-            for c in self._pending_inline_comments_before_semicolon:
-                self._parts.append(f" {c}")
-            self._parts.append("\n")
-            self._parts.append(self._indent_prefix())
-            self._pending_inline_comments_before_semicolon = None
-        elif not tree.children:
+        if not tree.children:
             # A trailing ";" with nothing after it: starting a new line would
             # leave it blank.
             self._parts.append(";")
@@ -2402,7 +2202,6 @@ class SparqlSerializer(IterativeTreeVisitor):
     def _exists_func_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         exists_token = tree.children[0]
         assert isinstance(exists_token, Token)
-        self._emit_anchored_comments_for_token(exists_token)
         exists_value = self._format_keyword_value(exists_token.value)
         # `EXISTS` is an expression (used inside FILTER/HAVING/etc), so it should not
         # inject indentation mid-line. It also requires a space before the following
@@ -2416,8 +2215,6 @@ class SparqlSerializer(IterativeTreeVisitor):
         exists_token = tree.children[1]
         assert isinstance(not_token, Token)
         assert isinstance(exists_token, Token)
-        self._emit_anchored_comments_for_token(not_token)
-        self._emit_anchored_comments_for_token(exists_token)
         not_value = self._format_keyword_value(not_token.value)
         exists_value = self._format_keyword_value(exists_token.value)
         # `NOT EXISTS` is an expression (used inside FILTER/HAVING/etc), so it should
@@ -2487,9 +2284,7 @@ class SparqlSerializer(IterativeTreeVisitor):
 
     def _string_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         child = _safe_get_child(tree, 0, Token, "string")
-        self._emit_anchored_comments_for_token(child)
         self._parts.append(f"{child.value} ")
-        self._emit_inline_comments_after_token(child)
         return True
 
     def _iri_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
@@ -2499,15 +2294,11 @@ class SparqlSerializer(IterativeTreeVisitor):
 
         value = tree.children[0]
         if isinstance(value, Token):
-            self._emit_anchored_comments_for_token(value)
             self._parts.append(f"{value.value} ")
-            self._emit_inline_comments_after_token(value)
             return True
         if isinstance(value, Tree) and value.data == "prefixed_name":
             tok = _safe_get_child(value, 0, Token, "prefixed_name")
-            self._emit_anchored_comments_for_token(tok)
             self._parts.append(f"{tok.value} ")
-            self._emit_inline_comments_after_token(tok)
             return True
 
         # Fallback (shouldn't happen with current grammar).
@@ -2538,43 +2329,30 @@ class SparqlSerializer(IterativeTreeVisitor):
 
     def _var_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         child = _safe_get_child(tree, 0, Token, "var")
-        self._emit_anchored_comments_for_token(child)
         self._parts.append(f"{child.value} ")
-        self._emit_inline_comments_after_token(child)
         return True
 
     def _rdf_literal_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
-        # Anchor to the opening string token of the literal.
-        string_node = _safe_get_child(tree, 0, Tree, "rdf_literal.string")
-        value_token = _safe_get_child(string_node, 0, Token, "rdf_literal.string.value")
-        self._emit_anchored_comments_for_token(value_token)
         self._parts.append(f"{get_rdf_literal(tree)} ")
-        self._emit_inline_comments_after_token(value_token)
         return True
 
     def _numeric_literal_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         child_tree = _safe_get_child(tree, 0, Tree, "numeric_literal")
         val = _safe_get_child(child_tree, 0, Token, "numeric_literal.value")
-        self._emit_anchored_comments_for_token(val)
         self._parts.append(f"{val.value} ")
-        self._emit_inline_comments_after_token(val)
         return True
 
     def _boolean_literal_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         child_tree = _safe_get_child(tree, 0, Tree, "boolean_literal")
         val = _safe_get_child(child_tree, 0, Token, "boolean_literal.value")
-        self._emit_anchored_comments_for_token(val)
         self._parts.append(f"{val.value} ")
-        self._emit_inline_comments_after_token(val)
         return True
 
     def _blank_node_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         child = _safe_get_child(tree, 0, Token, "blank_node")
-        self._emit_anchored_comments_for_token(child)
         # ANON may contain whitespace or newlines in the source ("[ \t]").
         value = "[]" if child.type == "ANON" else child.value
         self._parts.append(f"{value} ")
-        self._emit_inline_comments_after_token(child)
         return True
 
     def _anon_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
@@ -2591,16 +2369,12 @@ class SparqlSerializer(IterativeTreeVisitor):
 
     def _iriref_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         child = _safe_get_child(tree, 0, Token, "iriref")
-        self._emit_anchored_comments_for_token(child)
         self._parts.append(f"{child.value} ")
-        self._emit_inline_comments_after_token(child)
         return True
 
     def _prefixed_name_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         child = _safe_get_child(tree, 0, Token, "prefixed_name")
-        self._emit_anchored_comments_for_token(child)
         self._parts.append(f"{child.value} ")
-        self._emit_inline_comments_after_token(child)
         return True
 
     def _inline_data_one_var_enter(

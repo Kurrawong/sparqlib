@@ -7,7 +7,7 @@ from typing import Any, Literal
 from lark import Token, Tree
 from lark.exceptions import LarkError, UnexpectedInput
 
-from sparqlib.comments import attach_comments, scan_raw_comments
+from sparqlib.comments import attach_comments
 from sparqlib.parser import ParserAlgorithm, StartRule, get_parser
 from sparqlib.serializer import SparqlSerializer
 
@@ -154,7 +154,7 @@ def _parse_tree(
     except (LarkError, UnexpectedInput) as e:
         raise _wrap_lark_error(e, context) from e
     if preserve_comments:
-        attach_comments(tree, scan_raw_comments(query))
+        attach_comments(tree, query)
     return tree
 
 

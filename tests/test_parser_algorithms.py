@@ -339,3 +339,44 @@ def test_inline_comment_stays_with_its_token():
     query = "SELECT (?a # note\n + 1 AS ?v) WHERE {}"
     formatted = sparqlib.format_query(query)
     assert formatted.startswith("SELECT (?a # note\n")
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        # GRAPH inside update templates is indented, and indentation does not
+        # leak into the operations that follow.
+        (
+            "INSERT DATA { GRAPH <g> { <s> <p> <o> . <s> <p> <o> } } ; "
+            "DELETE WHERE { ?s ?p ?o }",
+            "INSERT DATA {\n  GRAPH <g> {\n    <s> <p> <o> .\n    <s> <p> <o>\n  }\n};"
+            "\n\nDELETE WHERE {\n  ?s ?p ?o\n}",
+        ),
+        ("SELECT * { ?s <p> ?o } VALUES ?s { <a> }", "}\nVALUES ?s {"),
+        ("DELETE { ?s ?p ?o } USING <u> WHERE { ?s ?p ?o }", "}\nUSING <u>\nWHERE {"),
+        (
+            "SELECT * WHERE {} ORDER BY DESC(?o) ASC(?s) ?t",
+            "ORDER BY DESC(?o) ASC(?s) ?t",
+        ),
+        (
+            "SELECT * WHERE { ?s ?p ?o OPTIONAL { ?s ?p ?o } . ?a ?b ?c }",
+            "  } .\n  ?a ?b ?c",
+        ),
+        ("DELETE { ?s ?p ?o . } WHERE { ?s ?p ?o }", "DELETE {\n  ?s ?p ?o .\n}"),
+        ("CONSTRUCT {} WHERE {}", "CONSTRUCT {}\nWHERE {}"),
+        (
+            "SELECT (CONCAT(?a, COALESCE(?b, 1)) AS ?c) WHERE {}",
+            "CONCAT(?a, COALESCE(?b, 1))",
+        ),
+        ("SELECT (COUNT(DISTINCT *) AS ?c) WHERE {}", "COUNT(DISTINCT *)"),
+        ("SELECT (COUNT(*) AS ?c) WHERE {}", "COUNT(*)"),
+        ("SELECT * WHERE { ?s <p> 1 , 2 }", "?s <p> 1, 2"),
+        ("SELECT * WHERE { ?s <p> [ \t] , [] }", "?s <p> [], []"),
+        ("SELECT * WHERE { [ <p> <q> ; ] }", "    <p> <q> ;\n  ]"),
+    ],
+)
+def test_layout(query: str, expected: str):
+    formatted = sparqlib.format_string(query)
+    assert expected in formatted
+    assert "\n\n  " not in formatted  # no blank lines inside a block
+    assert sparqlib.format_string(formatted) == formatted  # idempotent

@@ -42,7 +42,7 @@ def test_insert_data_graph():
 
     assert "GRAPH <http://example.org/g1>" in result
 
-    assert "{\nGRAPH <http://example.org/g1> {" in result
+    assert "{\n  GRAPH <http://example.org/g1> {\n    <http://example.org/s>" in result
 
 
 def test_multiple_updates():

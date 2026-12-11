@@ -51,7 +51,7 @@ print(f"\nQuery is the same: {normalized_tree == normalized_new_tree}")
 assert normalized_tree == normalized_new_tree
 
 expected = """\
-SELECT ?search_result_uri ?predicate ?match ?weight (URI(CONCAT ("urn:hash:", SHA256(CONCAT (STR(?search_result_uri), STR(?predicate), STR(?match), STR(?weight))))) AS ?hashID)
+SELECT ?search_result_uri ?predicate ?match ?weight (URI(CONCAT("urn:hash:", SHA256(CONCAT(STR(?search_result_uri), STR(?predicate), STR(?match), STR(?weight))))) AS ?hashID)
 WHERE {
   SELECT ?search_result_uri ?predicate ?match (SUM(?w) AS ?weight)
   WHERE {
@@ -77,6 +77,6 @@ WHERE {
   }
   GROUP BY ?search_result_uri ?predicate ?match
 }
-ORDER BY DESC (?weight)""".strip()
+ORDER BY DESC(?weight)""".strip()
 
 assert formatted == expected

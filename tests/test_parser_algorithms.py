@@ -279,3 +279,18 @@ def test_unknown_algorithm_is_rejected():
 def test_unknown_start_rule_is_rejected():
     with pytest.raises(ValueError, match="Unknown start rule"):
         get_parser("select_query")
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("SELECT (?a + 1 AS ?v) WHERE {}", "(?a + 1 AS ?v)"),
+        ("SELECT ((?a) AS ?v) WHERE {}", "((?a) AS ?v)"),
+        ('SELECT * WHERE { BIND("x" AS ?y) }', 'BIND ("x" AS ?y)'),
+        ("CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }", "CONSTRUCT {"),
+    ],
+)
+def test_no_double_spaces(query: str, expected: str):
+    formatted = sparqlib.format_query(query)
+    assert expected in formatted
+    assert "  " not in formatted.replace("\n  ", "\n")

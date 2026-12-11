@@ -1634,7 +1634,11 @@ class SparqlSerializer(IterativeTreeVisitor):
     def _construct_template_enter(
         self, tree: Tree[Any], context: dict[str, Any]
     ) -> bool:
-        self._parts.append(" {\n")
+        self._trim_trailing_space()
+        if self._at_line_start():
+            self._parts.append(f"{self._indent_prefix()}{{\n")
+        else:
+            self._parts.append(" {\n")
         self._indent += 1
         for child in reversed(tree.children):
             if isinstance(child, Tree) and child.data == "construct_triples":
@@ -1857,8 +1861,10 @@ class SparqlSerializer(IterativeTreeVisitor):
         self._stack.append((Token("RPAR", ") "), TraversalPhase.ENTER, context))
         self._stack.append((var, TraversalPhase.ENTER, context))
         self._stack.append(
-            (Token("RAW", f" {as_value} "), TraversalPhase.ENTER, context)
+            (Token("RAW", f"{as_value} "), TraversalPhase.ENTER, context)
         )
+        # SPACE adds one space only if the expression did not already end with one.
+        self._stack.append((Token("SPACE", ""), TraversalPhase.ENTER, context))
         self._stack.append((expression, TraversalPhase.ENTER, context))
         return True
 
@@ -2447,11 +2453,13 @@ class SparqlSerializer(IterativeTreeVisitor):
         assert isinstance(as_token, Token)
         self._stack.append(
             (
-                Token("RAW", f" {self._format_keyword_value(as_token.value)} "),
+                Token("RAW", f"{self._format_keyword_value(as_token.value)} "),
                 TraversalPhase.ENTER,
                 context,
             )
         )
+        # SPACE adds one space only if the expression did not already end with one.
+        self._stack.append((Token("SPACE", ""), TraversalPhase.ENTER, context))
         self._stack.append((tree.children[0], TraversalPhase.ENTER, context))
         return True
 

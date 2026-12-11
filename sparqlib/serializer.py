@@ -32,6 +32,15 @@ class TraversalContext(TypedDict, total=False):
     no_space_after: bool
 
 
+def _is_unsigned_number(node: Any) -> bool:
+    """Return True if ``node`` is a primary expression holding an unsigned number."""
+    while isinstance(node, Tree) and len(node.children) == 1:
+        if node.data == "numeric_literal_unsigned":
+            return True
+        node = node.children[0]
+    return isinstance(node, Tree) and node.data == "numeric_literal_unsigned"
+
+
 def _safe_get_child(
     node: Tree[Any], index: int, expected_type: type | None = None, context: str = ""
 ) -> Any:
@@ -376,9 +385,9 @@ class SparqlSerializer(IterativeTreeVisitor):
     while supporting arbitrarily complex structures.
 
     Example:
-        >>> from sparqlib.parser import sparql_query_parser
+        >>> from sparqlib.parser import get_parser
         >>> from sparqlib.serializer import SparqlSerializer
-        >>> tree = sparql_query_parser.parse("SELECT * WHERE { ?s ?p ?o }")
+        >>> tree = get_parser("query_unit").parse("SELECT * WHERE { ?s ?p ?o }")
         >>> serializer = SparqlSerializer()
         >>> print(serializer.visit_topdown(tree))
     """
@@ -772,7 +781,11 @@ class SparqlSerializer(IterativeTreeVisitor):
             # _additive_expression_enter).
             self._trim_trailing_space()
             self._no_space_after = False
-            self._parts.append(f" {token_value} ")
+            if self._at_line_start():
+                # A comment line was just emitted: continue on an indented line.
+                self._parts.append(f"{self._indent_prefix(1)}{token_value} ")
+            else:
+                self._parts.append(f" {token_value} ")
         elif token.type == "RAW":
             if (
                 self._pending_inline_comments_before_semicolon
@@ -2181,9 +2194,14 @@ class SparqlSerializer(IterativeTreeVisitor):
         for i in range(len(tree.children) - 1, -1, -1):
             child = tree.children[i]
             if isinstance(child, Token):
-                self._stack.append(
-                    (Token("RAW", child.value), TraversalPhase.ENTER, context)
-                )
+                value = child.value
+                if child.type in ("PLUS", "MINUS") and _is_unsigned_number(
+                    tree.children[i + 1]
+                ):
+                    # "- 1" must keep its space: "-1" is the literal -1, a
+                    # different parse tree under SPARQL's longest-match lexing.
+                    value += " "
+                self._stack.append((Token("RAW", value), TraversalPhase.ENTER, context))
             else:
                 self._stack.append((child, TraversalPhase.ENTER, context))
         return True

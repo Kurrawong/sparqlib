@@ -6,15 +6,19 @@ for the same query (see TestSpecTokenisation), but both must accept every
 valid query in the test data.
 """
 
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
+import lark
 import pytest
 from lark import Token, Tree
+from lark.exceptions import GrammarError
 
 import sparqlib
 from sparqlib import SparqlSyntaxError
+from sparqlib import parser as parser_module
 from sparqlib.parser import ParserAlgorithm, get_parser
 
 DATA_DIR = Path(__file__).parent / "data"
@@ -140,15 +144,32 @@ class TestSpecTokenisation:
     [
         ("SELECT (?o + 100 AS ?v) WHERE {}", "?o + 100"),
         ("SELECT (?o - 100 AS ?v) WHERE {}", "?o - 100"),
-        ("SELECT (?a + -1 AS ?v) WHERE {}", "?a + -1"),
+        # LALR reads "-1" as a literal, Earley as unary minus on 1 ("- 1").
+        ("SELECT (?a + -1 AS ?v) WHERE {}", "?a + -"),
+        # Unary + and - before an unsigned number keep their space, otherwise
+        # they would merge into a signed literal.
+        ("SELECT (- 1 AS ?v) WHERE {}", "- 1"),
+        ("SELECT (- .5 AS ?v) WHERE {}", "- .5"),
+        ("SELECT (?a * - 1 AS ?v) WHERE {}", "- 1"),
+        ("SELECT (?a - + 1 AS ?v) WHERE {}", "+ 1"),
+        ("SELECT (- ?a AS ?v) WHERE {}", "-?a"),
     ],
 )
-def test_binary_operators_keep_their_spaces(
+def test_operators_keep_their_spaces(
     query: str, expected: str, algorithm: ParserAlgorithm
 ):
     formatted = sparqlib.format_query(query, algorithm=algorithm)
     assert expected in formatted
-    # The formatted query must parse back to the same tree.
+    # The formatted query must parse back to the same tree with the same algorithm.
+    assert sparqlib.parse_query(
+        formatted, preserve_comments=False, algorithm=algorithm
+    ) == sparqlib.parse_query(query, preserve_comments=False, algorithm=algorithm)
+
+
+def test_binary_operator_after_comment_is_indented():
+    query = "SELECT ?v WHERE {\n  BIND(?a # note\n + 1 AS ?v)\n}"
+    formatted = sparqlib.format_query(query)
+    assert "# note\n    + 1" in formatted
     assert sparqlib.parse_query(formatted, preserve_comments=False) == (
         sparqlib.parse_query(query, preserve_comments=False)
     )
@@ -177,14 +198,24 @@ def test_service_word_in_string_is_not_a_service_pattern(algorithm: ParserAlgori
     assert not _has_rule(tree, "service_graph_pattern")
 
 
-def test_lalr_parses_large_queries_quickly():
-    patterns = " ".join(f"?a{i} ?b{i} ?c{i} ." for i in range(1000))
+def _best_parse_time(size: int) -> float:
+    patterns = " ".join(f"?a{i} ?b{i} ?c{i} ." for i in range(size))
     query = f"SELECT * WHERE {{ {patterns} }}"
-    get_parser("query_unit")  # build the parser outside the timed section
-    start = time.perf_counter()
-    sparqlib.parse_query(query, preserve_comments=False)
-    # Takes about 40 ms; Earley took about 34 seconds on this query.
-    assert time.perf_counter() - start < 5
+    parser = get_parser("query_unit")
+    timings = []
+    for _ in range(3):
+        start = time.perf_counter()
+        parser.parse(query)
+        timings.append(time.perf_counter() - start)
+    return min(timings)
+
+
+def test_lalr_parse_time_grows_linearly():
+    # Compare sizes instead of asserting a wall-clock limit, so a slow or busy
+    # machine does not fail the test. Linear growth gives a ratio near 4;
+    # Earley's growth on this query is far steeper.
+    ratio = _best_parse_time(2000) / _best_parse_time(500)
+    assert ratio < 10
 
 
 def test_lalr_is_the_default():
@@ -196,16 +227,48 @@ def test_parsers_are_cached():
     assert get_parser("query_unit", "earley") is get_parser("query_unit", "earley")
 
 
-def test_module_level_parsers_are_the_default_parsers():
-    from sparqlib.parser import (
-        sparql_parser,
-        sparql_query_parser,
-        sparql_update_parser,
-    )
+def test_parsers_are_built_once_under_concurrency(monkeypatch):
+    builds = []
+    real_lark = lark.Lark
 
-    assert sparql_parser is get_parser("unit")
-    assert sparql_query_parser is get_parser("query_unit")
-    assert sparql_update_parser is get_parser("update_unit")
+    def counting_lark(*args, **kwargs):
+        builds.append(kwargs["parser"])
+        return real_lark(*args, **kwargs)
+
+    monkeypatch.setattr(parser_module, "_parsers", {})
+    monkeypatch.setattr(parser_module, "Lark", counting_lark)
+    barrier = threading.Barrier(8)
+    results = []
+
+    def build():
+        barrier.wait()
+        results.append(get_parser("update_unit", "earley"))
+
+    threads = [threading.Thread(target=build) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert builds == ["earley"]
+    assert all(result is results[0] for result in results)
+
+
+def test_parser_build_errors_are_not_syntax_errors(monkeypatch):
+    def broken_parser(*args, **kwargs):
+        raise GrammarError("broken grammar")
+
+    monkeypatch.setattr(sparqlib, "get_parser", broken_parser)
+    with pytest.raises(GrammarError):
+        sparqlib.parse_query("SELECT * {}")
+
+
+@pytest.mark.parametrize(
+    "name", ["sparql_parser", "sparql_query_parser", "sparql_update_parser"]
+)
+def test_legacy_parser_names_are_removed(name: str):
+    assert not hasattr(parser_module, name)
+    assert not hasattr(sparqlib, name)
 
 
 def test_unknown_algorithm_is_rejected():

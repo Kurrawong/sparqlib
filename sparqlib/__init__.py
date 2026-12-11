@@ -8,7 +8,7 @@ from lark import Token, Tree
 from lark.exceptions import LarkError, UnexpectedInput
 
 from sparqlib.comments import attach_comments, scan_raw_comments
-from sparqlib.parser import ParserAlgorithm, get_parser
+from sparqlib.parser import ParserAlgorithm, StartRule, get_parser
 from sparqlib.serializer import SparqlSerializer
 
 ParserType = Literal["sparql", "sparql_update"]
@@ -124,6 +124,40 @@ def _wrap_lark_error(error: Exception, parser_type: str) -> SparqlSyntaxError:
     return SparqlSyntaxError(message, line, column, error)
 
 
+_PARSER_TARGETS: dict[ParserType | None, tuple[StartRule, str]] = {
+    None: ("unit", "SPARQL query/update"),
+    "sparql": ("query_unit", "SPARQL query"),
+    "sparql_update": ("update_unit", "SPARQL update"),
+}
+
+
+def _parse_tree(
+    query: str,
+    parser_type: ParserType | None,
+    algorithm: ParserAlgorithm,
+    preserve_comments: bool,
+) -> Tree[Any]:
+    """Parse ``query`` and optionally attach its comments to the tree.
+
+    The parser is looked up outside the ``try`` so that a problem building it
+    (for example a grammar error) is not reported as a syntax error in the query.
+    """
+    try:
+        start, context = _PARSER_TARGETS[parser_type]
+    except (KeyError, TypeError):
+        raise ValueError(
+            f"Unexpected parser type: {parser_type}. Must be one of {ParserType}"
+        ) from None
+    parser = get_parser(start, algorithm)
+    try:
+        tree = parser.parse(query)
+    except (LarkError, UnexpectedInput) as e:
+        raise _wrap_lark_error(e, context) from e
+    if preserve_comments:
+        attach_comments(tree, scan_raw_comments(query))
+    return tree
+
+
 def normalize_keyword_tokens(
     node: Tree[Any] | Token, keyword_set: frozenset[str] | None = None
 ) -> Tree[Any] | Token:
@@ -188,29 +222,8 @@ def validate(
     :raises SparqlSyntaxError: If the query has a syntax error.
     :raises ValueError: If parser_type is not None, "sparql", or "sparql_update".
     """
-    if parser_type is None:
-        try:
-            get_parser("unit", algorithm).parse(query)
-            return True
-        except (LarkError, UnexpectedInput) as e:
-            raise _wrap_lark_error(e, "SPARQL query/update") from e
-
-    if parser_type == "sparql":
-        try:
-            get_parser("query_unit", algorithm).parse(query)
-            return True
-        except (LarkError, UnexpectedInput) as e:
-            raise _wrap_lark_error(e, "SPARQL query") from e
-    elif parser_type == "sparql_update":
-        try:
-            get_parser("update_unit", algorithm).parse(query)
-            return True
-        except (LarkError, UnexpectedInput) as e:
-            raise _wrap_lark_error(e, "SPARQL update") from e
-    else:
-        raise ValueError(
-            f"Unexpected parser type: {parser_type}. Must be one of {ParserType}"
-        )
+    _parse_tree(query, parser_type, algorithm, preserve_comments=False)
+    return True
 
 
 def format_string(
@@ -242,15 +255,7 @@ def format_string(
             algorithm=algorithm,
         )
 
-    try:
-        if preserve_comments:
-            tree = get_parser("unit", algorithm).parse(query)
-            attach_comments(tree, scan_raw_comments(query))
-        else:
-            tree = get_parser("unit", algorithm).parse(query)
-    except (LarkError, UnexpectedInput) as e:
-        raise _wrap_lark_error(e, "SPARQL query/update") from e
-
+    tree = _parse_tree(query, None, algorithm, preserve_comments)
     serializer = SparqlSerializer(preserve_comments=preserve_comments, indent=indent)
     serializer.visit_topdown(tree)
     # Normalize leading/trailing whitespace/newlines so callers get stable output
@@ -280,29 +285,14 @@ def format_string_explicit(
     :raises SparqlSyntaxError: If the query has a syntax error.
     :raises ValueError: If parser_type is not "sparql" or "sparql_update".
     """
-    if parser_type == "sparql":
-        _parser = get_parser("query_unit", algorithm)
-        context = "SPARQL query"
-    elif parser_type == "sparql_update":
-        _parser = get_parser("update_unit", algorithm)
-        context = "SPARQL update"
-    else:
+    if parser_type not in ("sparql", "sparql_update"):
         raise ValueError(
             f"Unexpected parser type: {parser_type}. Must be one of {ParserType}"
         )
 
-    try:
-        if preserve_comments:
-            tree = _parser.parse(query)
-            attach_comments(tree, scan_raw_comments(query))
-        else:
-            tree = _parser.parse(query)
-    except (LarkError, UnexpectedInput) as e:
-        raise _wrap_lark_error(e, context) from e
-
+    tree = _parse_tree(query, parser_type, algorithm, preserve_comments)
     serializer = SparqlSerializer(preserve_comments=preserve_comments, indent=indent)
     serializer.visit_topdown(tree)
-
     # Normalize leading/trailing whitespace/newlines so callers get stable output
     # regardless of input surrounding whitespace.
     return serializer.result.strip()
@@ -412,38 +402,7 @@ def parse(
     :raises SparqlSyntaxError: If the query has a syntax error.
     :raises ValueError: If parser_type is not None, "sparql", or "sparql_update".
     """
-    if parser_type is None:
-        try:
-            if preserve_comments:
-                tree = get_parser("unit", algorithm).parse(query)
-                attach_comments(tree, scan_raw_comments(query))
-                return tree
-            return get_parser("unit", algorithm).parse(query)
-        except (LarkError, UnexpectedInput) as e:
-            raise _wrap_lark_error(e, "SPARQL query/update") from e
-
-    if parser_type == "sparql":
-        try:
-            if preserve_comments:
-                tree = get_parser("query_unit", algorithm).parse(query)
-                attach_comments(tree, scan_raw_comments(query))
-                return tree
-            return get_parser("query_unit", algorithm).parse(query)
-        except (LarkError, UnexpectedInput) as e:
-            raise _wrap_lark_error(e, "SPARQL query") from e
-    elif parser_type == "sparql_update":
-        try:
-            if preserve_comments:
-                tree = get_parser("update_unit", algorithm).parse(query)
-                attach_comments(tree, scan_raw_comments(query))
-                return tree
-            return get_parser("update_unit", algorithm).parse(query)
-        except (LarkError, UnexpectedInput) as e:
-            raise _wrap_lark_error(e, "SPARQL update") from e
-    else:
-        raise ValueError(
-            f"Unexpected parser type: {parser_type}. Must be one of {ParserType}"
-        )
+    return _parse_tree(query, parser_type, algorithm, preserve_comments)
 
 
 def parse_query(

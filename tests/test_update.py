@@ -1,6 +1,6 @@
 import pytest
 
-from sparqlib.parser import sparql_update_parser
+from sparqlib.parser import get_parser
 from sparqlib.serializer import SparqlSerializer
 
 
@@ -9,7 +9,7 @@ def test_insert_data():
         "INSERT DATA { <http://example.org/s> <http://example.org/p> "
         "<http://example.org/o> }"
     )
-    tree = sparql_update_parser.parse(query)
+    tree = get_parser("update_unit").parse(query)
     serializer = SparqlSerializer()
     result = serializer.visit_topdown(tree)
     # The exact formatting might vary, let's see what it produces
@@ -21,7 +21,7 @@ def test_insert_data():
 
 def test_delete_where():
     query = "DELETE WHERE { ?s ?p ?o }"
-    tree = sparql_update_parser.parse(query)
+    tree = get_parser("update_unit").parse(query)
     serializer = SparqlSerializer()
     result = serializer.visit_topdown(tree)
     assert "DELETE WHERE" in result
@@ -34,7 +34,7 @@ def test_insert_data_graph():
         "<http://example.org/p> <http://example.org/o> } }"
     )
 
-    tree = sparql_update_parser.parse(query)
+    tree = get_parser("update_unit").parse(query)
 
     serializer = SparqlSerializer()
 
@@ -47,7 +47,7 @@ def test_insert_data_graph():
 
 def test_multiple_updates():
     query = "DROP ALL; CREATE GRAPH <http://example.org/g>"
-    tree = sparql_update_parser.parse(query)
+    tree = get_parser("update_unit").parse(query)
     serializer = SparqlSerializer()
     result = serializer.visit_topdown(tree)
     assert "DROP ALL" in result
@@ -57,7 +57,7 @@ def test_multiple_updates():
 
 def test_modify_with_where_newlines_and_empty_where():
     query = 'WITH <g> INSERT { GRAPH <g> { <s> <p> "f\\"" . } } WHERE {}'
-    tree = sparql_update_parser.parse(query)
+    tree = get_parser("update_unit").parse(query)
     serializer = SparqlSerializer()
     result = serializer.visit_topdown(tree)
     assert "WITH <g>\n" in result

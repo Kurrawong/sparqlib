@@ -526,3 +526,94 @@ def test_import_does_not_build_parsers_or_the_comment_lexer():
 def test_parse_trees_do_not_record_positions():
     tree = sparqlib.parse_query("SELECT * WHERE { ?s ?p ?o }")
     assert tree.meta.empty
+
+
+@pytest.mark.parametrize(
+    ("query", "has_comments"),
+    [
+        (
+            "PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> SELECT * {}",
+            False,
+        ),
+        ('SELECT * WHERE { ?s ?p "# not a comment" }', False),
+        ("SELECT * WHERE { ?s ?p ?o } # a comment", True),
+        ("# only a comment\nSELECT * {}", True),
+    ],
+)
+def test_parse_detects_comments_exactly_with_lalr(query: str, has_comments: bool):
+    from sparqlib.parser import parse_and_detect_comments
+
+    _, found = parse_and_detect_comments(get_parser("unit"), query)
+    assert found is has_comments
+    tree = sparqlib.parse(query)
+    assert (comments_module.source_of(tree) is not None) is has_comments
+
+
+def test_earley_comment_detection_is_conservative():
+    from sparqlib.parser import parse_and_detect_comments
+
+    query = 'SELECT * WHERE { ?s ?p "#" }'
+    _, found = parse_and_detect_comments(get_parser("unit", "earley"), query)
+    assert found is True  # "#" in the text: keep the source to be safe
+    commented = "SELECT * WHERE { ?s ?p ?o } # c"
+    assert sparqlib.format_string(commented, algorithm="earley").endswith("} # c")
+
+
+def test_comment_lexer_keeps_comments_and_reuses_lalr_terminals():
+    tokens = comments_module._lex("SELECT * # c\nWHERE { ?s <p> ( ) }")
+    keys = [t.key for t in tokens]
+    assert keys == ["SELECT", "*", "#", "WHERE", "{", "?S", "<P>", "()", "}"]
+    lexer = comments_module._comment_lexer()
+    assert "COMMENT" not in lexer.ignore_types
+
+
+@pytest.mark.parametrize(
+    "edit",
+    ["add a triple at the top", "remove most triples"],
+)
+def test_comments_survive_trees_edited_after_parsing(edit: str):
+    source = (
+        "SELECT * WHERE {\n  ?a <p> ?b . # one\n  ?c <p> ?d . # two\n  ?e <p> ?f\n}"
+    )
+    if edit == "add a triple at the top":
+        formatted = (
+            "SELECT *\nWHERE {\n  ?x <q> ?y .\n  ?a <p> ?b .\n  ?c <p> ?d .\n"
+            "  ?e <p> ?f\n}"
+        )
+        expected = "  ?a <p> ?b . # one\n  ?c <p> ?d . # two\n"
+    else:
+        formatted = "SELECT *\nWHERE {\n  ?e <p> ?f\n}"
+        expected = "WHERE { # one\n  # two\n  ?e <p> ?f\n}"
+    assert expected in reinsert_comments(source, formatted)
+
+
+def _best_reinsert_time(triples: int) -> float:
+    source = (
+        "SELECT * WHERE {\n"
+        + "".join(f"  ?s{i} <p> ?o{i} . # c{i}\n" for i in range(triples))
+        + "}"
+    )
+    last = triples - 1
+    edited = f"SELECT *\nWHERE {{\n  ?new <p> ?x .\n  ?s{last} <p> ?o{last}\n}}"
+    timings = []
+    for _ in range(3):
+        start = time.perf_counter()
+        reinsert_comments(source, edited)
+        timings.append(time.perf_counter() - start)
+    return min(timings)
+
+
+@pytest.mark.performance
+def test_comment_reinsertion_grows_linearly_on_edited_trees():
+    # The output gains a token and loses most others, which takes the diff
+    # fallback and leaves long runs of unmatched tokens. Linear: ratio near 4.
+    ratio = _best_reinsert_time(8000) / _best_reinsert_time(2000)
+    assert ratio < 10
+
+
+def test_serializer_instance_can_be_reused_across_trees():
+    serializer = SparqlSerializer(preserve_comments=False)
+    first = get_parser().parse("SELECT * WHERE { ?s ?p ?o }")
+    second = get_parser().parse("INSERT DATA { <a> <b> <c> }")
+    assert serializer.visit_topdown(first).strip() == "SELECT *\nWHERE {\n  ?s ?p ?o\n}"
+    assert serializer.visit_topdown(second).strip() == "INSERT DATA {\n  <a> <b> <c>\n}"

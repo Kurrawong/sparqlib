@@ -252,6 +252,7 @@ class IterativeTreeVisitor:
         if cls not in IterativeTreeVisitor._handler_cache:
             IterativeTreeVisitor._handler_cache[cls] = self._build_handler_map()
         self._handler_map = IterativeTreeVisitor._handler_cache[cls]
+        self._handler_memo: dict[int, tuple[Any, Any]] = {}
 
     @property
     def result(self) -> str:
@@ -271,6 +272,7 @@ class IterativeTreeVisitor:
         self._indent = 0
         self._no_space_after = False
         self._stack = [(tree, TraversalPhase.ENTER, None)]
+        self._handler_memo = {}
 
         while self._stack:
             node, phase, context = self._stack.pop()
@@ -306,7 +308,16 @@ class IterativeTreeVisitor:
         context: dict[str, Any] | None,
     ) -> None:
         """Handles a Tree node based on the current phase."""
-        handler = self._handler_map.get(node.data)
+        # node.data is usually a lark Token, whose __eq__ runs in Python, so a
+        # plain dict lookup is slow. Memoise by object identity for this visit;
+        # the memo keeps each data object alive, so its id cannot be reused.
+        data = node.data
+        memo = self._handler_memo.get(id(data))
+        if memo is not None and memo[0] is data:
+            handler = memo[1]
+        else:
+            handler = self._handler_map.get(data)
+            self._handler_memo[id(data)] = (data, handler)
 
         if phase == TraversalPhase.ENTER:
             # Push EXIT frame first so it is popped last

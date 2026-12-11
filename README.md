@@ -122,7 +122,7 @@ print(result)
 ```
 
 `sparqlib.parse`, `parse_query` and `parse_update` record the query's source on the
-tree, and the serializer uses it to put the comments back; the tree itself has no
+tree when it has comments, and the serializer uses it to put the comments back; the tree itself has no
 comment nodes. A raw Lark parser from `sparqlib.parser.get_parser` records nothing, so
 its trees serialize without comments.
 

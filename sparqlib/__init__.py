@@ -8,7 +8,12 @@ from lark import Token, Tree
 from lark.exceptions import LarkError, UnexpectedInput
 
 from sparqlib.comments import attach_comments
-from sparqlib.parser import ParserAlgorithm, StartRule, get_parser
+from sparqlib.parser import (
+    ParserAlgorithm,
+    StartRule,
+    get_parser,
+    parse_and_detect_comments,
+)
 from sparqlib.serializer import SparqlSerializer
 
 ParserType = Literal["sparql", "sparql_update"]
@@ -150,10 +155,11 @@ def _parse_tree(
         ) from None
     parser = get_parser(start, algorithm)
     try:
-        tree = parser.parse(query)
+        tree, has_comments = parse_and_detect_comments(parser, query)
     except (LarkError, UnexpectedInput) as e:
         raise _wrap_lark_error(e, context) from e
-    if preserve_comments:
+    if preserve_comments and has_comments:
+        # Only a query with comments needs its source kept for serialization.
         attach_comments(tree, query)
     return tree
 

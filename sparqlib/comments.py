@@ -19,29 +19,35 @@ Each comment is then placed next to the token it belonged to in the source:
 
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import cache
-from importlib.resources import files
-from typing import Any
+from typing import Any, NamedTuple
 
-from lark import Lark, Token, Tree
+from lark import Token, Tree
+from lark.lexer import BasicLexer, LexerState
+from lark.utils import TextSlice
 
-_GRAMMAR = files(__package__).joinpath("grammar.lark").read_text(encoding="utf-8")
-_COMMENT_LEXER_GRAMMAR = (
-    _GRAMMAR.replace("%ignore /[ \\t\\n]/+ | COMMENT", "%ignore /[ \\t\\n]/+")
-    + "\ncomment_unit: (COMMENT | unit)*\n"
-)
+from sparqlib.parser import get_parser
 
 
 @cache
-def _comment_lexer() -> Lark:
-    """Build the comment lexer on first use, so importing sparqlib stays fast."""
-    return Lark(_COMMENT_LEXER_GRAMMAR, start="comment_unit", lexer="basic")
+def _comment_lexer() -> BasicLexer:
+    """Return a lexer that keeps comments, built once on first use.
+
+    It reuses the terminals of the LALR parser, so no second grammar has to be
+    compiled, with COMMENT taken off the ignore list.
+    """
+    conf = copy.copy(get_parser("unit").lexer_conf)
+    conf.ignore = tuple(name for name in conf.ignore if name != "COMMENT")
+    return BasicLexer(conf)
 
 
 _CLOSERS = ("}", ")", "]")
+# Source tokens the formatter can leave out (a final "." or a trailing ";").
+_DROPPABLE = frozenset((".", ";", ","))
 _WHITESPACE = re.compile(r"\s+")
 _SPACED_EMPTY_BRACES = re.compile(r"\{\s+\}")
 _EMPTY_BLOCK_SCANNER = re.compile(
@@ -57,8 +63,9 @@ _EMPTY_BLOCK_SCANNER = re.compile(
 )
 
 
-@dataclass(frozen=True)
-class _Lexeme:
+class _Lexeme(NamedTuple):
+    """One token; a NamedTuple, as large inputs make hundreds of thousands."""
+
     key: str  # normalised text, for matching source and output tokens
     start: int
     end: int
@@ -104,19 +111,27 @@ def reinsert_comments(source: str, formatted: str, indent: str = "  ") -> str:
     output_tokens = [t for t in _lex(formatted) if t.key != "#"]
     match = _align(source_tokens, output_tokens)
 
+    # For each source token, the output index of the nearest matched token at
+    # or before it, and at or after it. Built in two passes, so a long run of
+    # unmatched tokens (for example triples removed from the tree) is not
+    # walked again for every comment.
+    n = len(source_tokens)
+    nearest_before: list[int | None] = [None] * n
+    nearest_after: list[int | None] = [None] * n
+    last: int | None = None
+    for i in range(n):
+        last = match.get(i, last)
+        nearest_before[i] = last
+    last = None
+    for i in range(n - 1, -1, -1):
+        last = match.get(i, last)
+        nearest_after[i] = last
+
     def matched_before(i: int | None) -> int | None:
-        while i is not None and i >= 0:
-            if i in match:
-                return match[i]
-            i -= 1
-        return None
+        return nearest_before[i] if i is not None and 0 <= i < n else None
 
     def matched_after(i: int | None) -> int | None:
-        while i is not None and i < len(source_tokens):
-            if i in match:
-                return match[i]
-            i += 1
-        return None
+        return nearest_after[i] if i is not None and 0 <= i < n else None
 
     # Edits keyed by output position. "after" edits (end-of-line comments) are
     # applied before "before" edits (own-line comments) at the same position.
@@ -146,7 +161,8 @@ def reinsert_comments(source: str, formatted: str, indent: str = "  ") -> str:
 
 def _lex(text: str) -> list[_Lexeme]:
     lexemes = []
-    for token in _comment_lexer().lex(text):
+    state = LexerState(TextSlice.cast_from(text))
+    for token in _comment_lexer().lex(state, None):
         start = token.start_pos or 0
         end = token.end_pos if token.end_pos is not None else start + len(token)
         lexemes.append(_Lexeme(_key(token), start, end, str(token)))
@@ -197,21 +213,48 @@ def _align(source: list[_Lexeme], output: list[_Lexeme]) -> dict[int, int]:
             j += 1
     if j == len(output):
         return match
-    # Otherwise (for example a tree edited after parsing) use a full diff.
-    matcher = SequenceMatcher(
-        None, [t.key for t in source], [t.key for t in output], autojunk=False
-    )
+    # Otherwise (for example a tree edited after parsing) diff the tokens. The
+    # diff is quadratic on repetitive token lists, so first match the common
+    # start and end greedily and diff only the window between them.
     match = {}
+    i, j = 0, 0
+    while i < len(source) and j < len(output):
+        if source[i].key == output[j].key:
+            match[i] = j
+            i, j = i + 1, j + 1
+        elif source[i].key in _DROPPABLE:
+            i += 1  # the formatter may have dropped it
+        else:
+            break
+    i_end, j_end = len(source), len(output)
+    while i_end > i and j_end > j:
+        if source[i_end - 1].key == output[j_end - 1].key:
+            match[i_end - 1] = j_end - 1
+            i_end, j_end = i_end - 1, j_end - 1
+        elif source[i_end - 1].key in _DROPPABLE:
+            i_end -= 1
+        else:
+            break
+    matcher = SequenceMatcher(
+        None,
+        [t.key for t in source[i:i_end]],
+        [t.key for t in output[j:j_end]],
+        autojunk=False,
+    )
     for block in matcher.get_matching_blocks():
         for k in range(block.size):
-            match[block.a + k] = block.b + k
+            match[i + block.a + k] = j + block.b + k
     return match
 
 
 def _line_indent(text: str, pos: int) -> str:
     line_start = text.rfind("\n", 0, pos) + 1
-    line = text[line_start:]
-    return line[: len(line) - len(line.lstrip(" \t"))]
+    # Scan instead of slicing text[line_start:], which would copy the rest of
+    # the text for every comment.
+    end = line_start
+    while end < len(text) and text[end] in " \t":
+        end += 1
+    return text[line_start:end]
 
 
 def _apply(

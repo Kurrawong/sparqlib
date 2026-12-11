@@ -123,6 +123,25 @@ print(result)
 
 ## Features
 
+### Parsing algorithm
+
+sparqlib parses with Lark's LALR parser by default. It runs in linear time and splits
+input into tokens by longest match, as the SPARQL 1.1 grammar specifies.
+
+Lark's Earley parser is available as a fallback. It is much slower on large queries,
+so use it only if a query parses differently than you expect:
+
+```python
+import sparqlib
+
+tree = sparqlib.parse_query("SELECT * WHERE { ?s ?p ?o }", algorithm="earley")
+```
+
+`parse`, `validate`, the `format_*` functions and `statement_type_from_string` all
+accept `algorithm="lalr"` (default) or `algorithm="earley"`. To get a Lark parser
+directly, use `sparqlib.parser.get_parser(start, algorithm)`. Parsers are built on
+first use and reused for the rest of the process.
+
 ### Iterative Stack-Based Serializer
 
 The SPARQL serializer uses an iterative stack-based approach, allowing serialization of queries with arbitrary complexity and nesting depth (e.g., 1500+ nested OPTIONALs) without triggering Python's `RecursionError`.

@@ -47,17 +47,17 @@ EXPECTED_FORMATTED = (
     "    }\n"
     "    {\n"
     "      ?search_result_uri ?predicate ?match\n"
-    "      BIND (100  AS ?w) \n"
+    "      BIND (100 AS ?w) \n"
     '      FILTER (LCASE(?match)= "$term")\n'
     "    }\n"
     "    UNION {\n"
     "      ?search_result_uri ?predicate ?match\n"
-    "      BIND (20  AS ?w) \n"
+    "      BIND (20 AS ?w) \n"
     '      FILTER (REGEX(?match, "^$term", "i"))\n'
     "    }\n"
     "    UNION {\n"
     "      ?search_result_uri ?predicate ?match\n"
-    "      BIND (10  AS ?w) \n"
+    "      BIND (10 AS ?w) \n"
     '      FILTER (REGEX(?match, "$term", "i"))\n'
     "    }\n"
     "  }\n"

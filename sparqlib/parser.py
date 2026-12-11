@@ -1,8 +1,8 @@
 import threading
 from importlib.resources import files
-from typing import Literal
+from typing import Any, Literal
 
-from lark import Lark
+from lark import Lark, Token, Tree
 
 grammar = files(__package__).joinpath("grammar.lark").read_text(encoding="utf-8")
 
@@ -26,6 +26,30 @@ _ALGORITHMS: tuple[ParserAlgorithm, ...] = ("lalr", "earley")
 
 _parsers: dict[tuple[StartRule, ParserAlgorithm], Lark] = {}
 _parsers_lock = threading.Lock()
+
+# Set by the LALR lexer when it skips a comment, so a parse can tell whether
+# the query has comments without lexing it a second time. Thread-local, as the
+# parsers are shared between threads.
+_comment_seen = threading.local()
+
+
+def _on_comment(token: Token) -> Token:
+    _comment_seen.value = True
+    return token
+
+
+def parse_and_detect_comments(parser: Lark, text: str) -> tuple[Tree[Any], bool]:
+    """Parse ``text`` and report whether it contains a ``#`` comment.
+
+    Exact for LALR parsers from :func:`get_parser`, whose lexer reports each
+    comment it skips. For other parsers (Earley's dynamic lexer does not report
+    ignored tokens) it is conservative: True whenever the text contains "#".
+    """
+    if parser.options.parser != "lalr":
+        return parser.parse(text), "#" in text
+    _comment_seen.value = False
+    tree = parser.parse(text)
+    return tree, bool(_comment_seen.value)
 
 
 def get_parser(start: StartRule = "unit", algorithm: ParserAlgorithm = "lalr") -> Lark:
@@ -56,6 +80,14 @@ def get_parser(start: StartRule = "unit", algorithm: ParserAlgorithm = "lalr") -
                 # No propagate_positions: nothing reads node positions (comments
                 # are realigned from the source text), and recording them
                 # roughly doubles parse time.
-                parser = Lark(grammar, start=start, parser=algorithm)
+                parser = Lark(
+                    grammar,
+                    start=start,
+                    parser=algorithm,
+                    # The dynamic (Earley) lexer does not take callbacks.
+                    lexer_callbacks={"COMMENT": _on_comment}
+                    if algorithm == "lalr"
+                    else {},
+                )
                 _parsers[key] = parser
     return parser

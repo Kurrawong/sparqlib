@@ -328,6 +328,10 @@ class IterativeTreeVisitor:
             ):
                 return
             self._parts.append(" ")
+        elif token.type == "BINARY_OPERATOR":
+            self._trim_trailing_space()
+            self._no_space_after = False
+            self._parts.append(f" {token.value} ")
         elif token.type == "RAW":
             first_char = token.value[0] if token.value else ""
             if first_char in self._NO_SPACE_BEFORE:
@@ -762,6 +766,13 @@ class SparqlSerializer(IterativeTreeVisitor):
             self._parts.append(token_value)
             self._no_space_after = False
             self._parts.append(" ")
+        elif token.type == "BINARY_OPERATOR":
+            # Binary + and - in additive expressions: always " op " so the
+            # operator cannot merge with a following number (see
+            # _additive_expression_enter).
+            self._trim_trailing_space()
+            self._no_space_after = False
+            self._parts.append(f" {token_value} ")
         elif token.type == "RAW":
             if (
                 self._pending_inline_comments_before_semicolon
@@ -2134,9 +2145,21 @@ class SparqlSerializer(IterativeTreeVisitor):
         for i in range(len(tree.children) - 1, -1, -1):
             child = tree.children[i]
             if isinstance(child, Token):
-                self._stack.append(
-                    (Token("RAW", child.value), TraversalPhase.ENTER, context)
-                )
+                if child.type in ("PLUS", "MINUS"):
+                    # Binary + and - are written with a space on each side. Without
+                    # it, "?o + 100" would come out as "?o+100", which SPARQL's
+                    # longest-match tokenisation reads as ?o and the literal +100.
+                    self._stack.append(
+                        (
+                            Token("BINARY_OPERATOR", child.value),
+                            TraversalPhase.ENTER,
+                            context,
+                        )
+                    )
+                else:
+                    self._stack.append(
+                        (Token("RAW", child.value), TraversalPhase.ENTER, context)
+                    )
             else:
                 self._stack.append((child, TraversalPhase.ENTER, context))
         return True

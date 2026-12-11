@@ -489,14 +489,40 @@ def _best_serialize_time(operations: int) -> float:
     )
     tree = get_parser("update_unit").parse(update)
     timings = []
-    for _ in range(3):
+    for _ in range(5):
         start = time.perf_counter()
         SparqlSerializer(preserve_comments=False).visit_topdown(tree)
         timings.append(time.perf_counter() - start)
     return min(timings)
 
 
+@pytest.mark.performance
 def test_update_serialize_time_grows_linearly_with_prologues():
     # Linear growth gives a ratio near 4; the old per-prologue join gave ~16.
     ratio = _best_serialize_time(4000) / _best_serialize_time(1000)
     assert ratio < 10
+
+
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+def test_boolean_literals_are_case_insensitive(algorithm: ParserAlgorithm):
+    query = "SELECT * WHERE { ?s <p> TRUE, False VALUES ?b { tRuE } }"
+    formatted = sparqlib.format_string(query, algorithm=algorithm)
+    assert "?s <p> true, false" in formatted
+    assert "VALUES ?b {\n    true\n  }" in formatted
+
+
+def test_import_does_not_build_parsers_or_the_comment_lexer():
+    import subprocess
+    import sys
+
+    code = (
+        "import sparqlib, sparqlib.comments as c, sparqlib.parser as p;"
+        "assert not p._parsers;"
+        "assert c._comment_lexer.cache_info().currsize == 0"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_parse_trees_do_not_record_positions():
+    tree = sparqlib.parse_query("SELECT * WHERE { ?s ?p ?o }")
+    assert tree.meta.empty

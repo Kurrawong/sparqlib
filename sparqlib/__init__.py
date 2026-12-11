@@ -160,7 +160,7 @@ def _parse_tree(
         raise _wrap_lark_error(e, context) from e
     if preserve_comments and has_comments:
         # Only a query with comments needs its source kept for serialization.
-        attach_comments(tree, query)
+        attach_comments(tree, query, start, algorithm)
     return tree
 
 

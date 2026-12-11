@@ -28,20 +28,24 @@ from typing import Any, NamedTuple
 
 from lark import Token, Tree
 from lark.lexer import BasicLexer, LexerState
-from lark.utils import TextSlice
+from lark.utils import TextSlice  # Lark >= 1.3
 
-from sparqlib.parser import get_parser
+from sparqlib.parser import ParserAlgorithm, StartRule, get_parser
 
 
 @cache
-def _comment_lexer() -> BasicLexer:
-    """Return a lexer that keeps comments, built once on first use.
+def _comment_lexer(
+    start: StartRule = "unit", algorithm: ParserAlgorithm = "lalr"
+) -> BasicLexer:
+    """Return a lexer that keeps comments, built once per parser on first use.
 
-    It reuses the terminals of the LALR parser, so no second grammar has to be
-    compiled, with COMMENT taken off the ignore list.
+    It reuses the terminals of the parser that parsed the query (already built),
+    so no other grammar or parse tables have to be built, with COMMENT taken off
+    the ignore list and without the parser's lexer callbacks.
     """
-    conf = copy.copy(get_parser("unit").lexer_conf)
+    conf = copy.copy(get_parser(start, algorithm).lexer_conf)
     conf.ignore = tuple(name for name in conf.ignore if name != "COMMENT")
+    conf.callbacks = {}
     return BasicLexer(conf)
 
 
@@ -80,13 +84,21 @@ class _Comment:
     next_token: int | None  # index of the source token after it
 
 
-def attach_comments(tree: Tree[Any], source: str) -> None:
+def attach_comments(
+    tree: Tree[Any],
+    source: str,
+    start: StartRule = "unit",
+    algorithm: ParserAlgorithm = "lalr",
+) -> None:
     """Remember the source of ``tree`` so its comments survive serialization.
 
     The tree's structure is not changed. :class:`SparqlSerializer` reads the
     source back when it serializes the tree with ``preserve_comments=True``.
+    ``start`` and ``algorithm`` name the parser that parsed it, whose lexer is
+    then reused to find the comments.
     """
     tree.meta.sparql_source = source  # type: ignore[attr-defined]
+    tree.meta.sparql_parser = (start, algorithm)  # type: ignore[attr-defined]
 
 
 def source_of(tree: Tree[Any]) -> str | None:
@@ -96,19 +108,33 @@ def source_of(tree: Tree[Any]) -> str | None:
     return source if isinstance(source, str) else None
 
 
-def reinsert_comments(source: str, formatted: str, indent: str = "  ") -> str:
+def parser_of(tree: Tree[Any]) -> tuple[StartRule, ParserAlgorithm]:
+    """Return the parser recorded by :func:`attach_comments` (default: unit, lalr)."""
+    meta = getattr(tree, "_meta", None)
+    key = getattr(meta, "sparql_parser", None) if meta is not None else None
+    return key if isinstance(key, tuple) else ("unit", "lalr")
+
+
+def reinsert_comments(
+    source: str,
+    formatted: str,
+    indent: str = "  ",
+    parser: tuple[StartRule, ParserAlgorithm] = ("unit", "lalr"),
+) -> str:
     """Return ``formatted`` with the comments of ``source`` put back in place.
 
     :param source: The original query text, with its comments.
     :param formatted: The same query formatted without comments.
     :param indent: The indentation string used for one level.
+    :param parser: ``(start, algorithm)`` of the parser whose lexer to reuse.
     """
     if "#" not in source:
         return formatted  # no comments: skip the (slow) lexer
-    source_tokens, comments = _lex_source(source)
+    lexer = _comment_lexer(*parser)
+    source_tokens, comments = _lex_source(source, lexer)
     if not comments:
         return formatted
-    output_tokens = [t for t in _lex(formatted) if t.key != "#"]
+    output_tokens = [t for t in _lex(formatted, lexer) if t.key != "#"]
     match = _align(source_tokens, output_tokens)
 
     # For each source token, the output index of the nearest matched token at
@@ -159,10 +185,10 @@ def reinsert_comments(source: str, formatted: str, indent: str = "  ") -> str:
     return _apply(formatted, output_tokens, after, before, at_end, indent)
 
 
-def _lex(text: str) -> list[_Lexeme]:
+def _lex(text: str, lexer: BasicLexer | None = None) -> list[_Lexeme]:
     lexemes = []
     state = LexerState(TextSlice.cast_from(text))
-    for token in _comment_lexer().lex(state, None):
+    for token in (lexer or _comment_lexer()).lex(state, None):
         start = token.start_pos or 0
         end = token.end_pos if token.end_pos is not None else start + len(token)
         lexemes.append(_Lexeme(_key(token), start, end, str(token)))
@@ -180,8 +206,10 @@ def _key(token: Token) -> str:
     return text.upper()
 
 
-def _lex_source(source: str) -> tuple[list[_Lexeme], list[_Comment]]:
-    lexemes = _lex(source)
+def _lex_source(
+    source: str, lexer: BasicLexer | None = None
+) -> tuple[list[_Lexeme], list[_Comment]]:
+    lexemes = _lex(source, lexer)
     tokens = [lexeme for lexeme in lexemes if lexeme.key != "#"]
     comments: list[_Comment] = []
     seen = 0  # number of source tokens before the current comment

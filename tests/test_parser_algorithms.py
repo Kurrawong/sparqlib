@@ -617,3 +617,17 @@ def test_serializer_instance_can_be_reused_across_trees():
     second = get_parser().parse("INSERT DATA { <a> <b> <c> }")
     assert serializer.visit_topdown(first).strip() == "SELECT *\nWHERE {\n  ?s ?p ?o\n}"
     assert serializer.visit_topdown(second).strip() == "INSERT DATA {\n  <a> <b> <c>\n}"
+
+
+def test_comment_lexer_reuses_the_parser_that_parsed_the_query():
+    import subprocess
+    import sys
+
+    code = (
+        "import sparqlib, sparqlib.parser as p, sparqlib.comments as c;"
+        "out = sparqlib.format_query('SELECT * WHERE { ?s ?p ?o # c\\n}');"
+        "assert out.endswith('?o # c\\n}'), out;"
+        "assert sorted(p._parsers) == [('query_unit', 'lalr')], sorted(p._parsers);"
+        "assert c._comment_lexer('query_unit', 'lalr').callback == {}"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

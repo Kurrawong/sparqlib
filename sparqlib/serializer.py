@@ -6,7 +6,12 @@ from typing import Any, TypedDict
 
 from lark import Token, Tree
 
-from sparqlib.comments import collapse_empty_braces, reinsert_comments, source_of
+from sparqlib.comments import (
+    collapse_empty_braces,
+    parser_of,
+    reinsert_comments,
+    source_of,
+)
 
 
 class SerializerError(Exception):
@@ -549,7 +554,9 @@ class SparqlSerializer(IterativeTreeVisitor):
             # to the tokens they were next to in the source (see comments.py).
             source = source_of(tree)
             if source is not None:
-                formatted = reinsert_comments(source, self.result, self._indent_str)
+                formatted = reinsert_comments(
+                    source, self.result, self._indent_str, parser_of(tree)
+                )
                 self._parts = [formatted]
         return self.result
 

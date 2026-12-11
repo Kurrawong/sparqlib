@@ -1,7 +1,27 @@
+"""Keep ``# comments`` when a query is formatted.
+
+The serializer formats the parse tree without comments. Afterwards,
+:func:`reinsert_comments` puts each comment from the source back into the
+formatted text. It lexes both texts and lines up their tokens; formatting only
+drops optional tokens (such as a final ``.``) and normalises keyword case and
+the whitespace inside ``()`` and ``[]``, so the two token lists match closely.
+
+Each comment is then placed next to the token it belonged to in the source:
+
+- A comment that ends a line of code stays at the end of the line, after the
+  token it followed. If the formatted line goes on after that token, the rest
+  moves to an indented continuation line.
+- A comment on a line of its own goes on its own line before the token that
+  followed it, at that line's indentation (one level deeper before a closing
+  ``}``, ``)`` or ``]``, so it stays inside the block it was written in).
+- Comments after the last token go at the end.
+"""
+
 from __future__ import annotations
 
-from collections.abc import Iterable
+import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from importlib.resources import files
 from typing import Any
 
@@ -19,205 +39,249 @@ _COMMENT_LEXER = Lark(
     lexer="basic",
 )
 
+_CLOSERS = ("}", ")", "]")
+_WHITESPACE = re.compile(r"\s+")
+
 
 @dataclass(frozen=True)
-class RawComment:
+class _Lexeme:
+    key: str  # normalised text, for matching source and output tokens
+    start: int
+    end: int
     value: str
-    start_pos: int | None
-    end_pos: int | None
-    line: int | None
-    column: int | None
-    inline: bool
-    after_open_brace_index: int | None
-    after_close_paren_index: int | None
 
 
-def _pos_start(token: Token) -> int | None:
-    # Lark versions differ in which attributes are present. Compare with None
-    # rather than using "or": position 0 (the first token) is falsy.
-    start = getattr(token, "start_pos", None)
-    if start is None:
-        start = getattr(token, "pos_in_stream", None)
-    return start
+@dataclass(frozen=True)
+class _Comment:
+    value: str
+    inline: bool  # code comes before it on its line
+    prev_token: int | None  # index of the source token before it
+    next_token: int | None  # index of the source token after it
 
 
-def _pos_end(token: Token) -> int | None:
-    return getattr(token, "end_pos", None)
+def attach_comments(tree: Tree[Any], source: str) -> None:
+    """Remember the source of ``tree`` so its comments survive serialization.
+
+    The tree's structure is not changed. :class:`SparqlSerializer` reads the
+    source back when it serializes the tree with ``preserve_comments=True``.
+    """
+    tree.meta.sparql_source = source  # type: ignore[attr-defined]
 
 
-def _end_pos_fallback(token: Token) -> int | None:
-    """Best-effort token end position when end_pos isn't available."""
-    end = _pos_end(token)
-    if end is not None:
-        return end
-    start = _pos_start(token)
-    if start is None:
+def source_of(tree: Tree[Any]) -> str | None:
+    """Return the source recorded by :func:`attach_comments`, if any."""
+    meta = getattr(tree, "_meta", None)
+    source = getattr(meta, "sparql_source", None) if meta is not None else None
+    return source if isinstance(source, str) else None
+
+
+def reinsert_comments(source: str, formatted: str, indent: str = "  ") -> str:
+    """Return ``formatted`` with the comments of ``source`` put back in place.
+
+    :param source: The original query text, with its comments.
+    :param formatted: The same query formatted without comments.
+    :param indent: The indentation string used for one level.
+    """
+    source_tokens, comments = _lex_source(source)
+    if not comments:
+        return formatted
+    output_tokens = [t for t in _lex(formatted) if t.key != "#"]
+    match = _align(source_tokens, output_tokens)
+
+    def matched_before(i: int | None) -> int | None:
+        while i is not None and i >= 0:
+            if i in match:
+                return match[i]
+            i -= 1
         return None
-    val = getattr(token, "value", "")
-    return start + len(val)
 
+    def matched_after(i: int | None) -> int | None:
+        while i is not None and i < len(source_tokens):
+            if i in match:
+                return match[i]
+            i += 1
+        return None
 
-def _iter_tokens(tree: Tree[Any]) -> Iterable[Token]:
-    stack: list[Any] = [tree]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, Token):
-            yield node
-        elif isinstance(node, Tree) and node.children:
-            for child in reversed(node.children):
-                if child is not None:
-                    stack.append(child)
-
-
-def _significant_tokens_in_source_order(tree: Tree[Any]) -> list[Token]:
-    tokens = [t for t in _iter_tokens(tree) if t.type != "COMMENT"]
-
-    # Sort by stream position if available, otherwise fall back to (line, column)
-    # while preserving traversal order as a final tie-breaker.
-    indexed = list(enumerate(tokens))
-
-    def key(item: tuple[int, Token]) -> tuple[int, int, int]:
-        i, t = item
-        start = _pos_start(t)
-        if start is not None:
-            return (0, start, i)
-        line = getattr(t, "line", 0) or 0
-        col = getattr(t, "column", 0) or 0
-        # Combine line/col into a stable sortable integer-ish tuple.
-        return (1, line * 1_000_000 + col, i)
-
-    indexed.sort(key=key)
-    return [t for _, t in indexed]
-
-
-def scan_raw_comments(source: str) -> list[RawComment]:
-    """Collect raw '# ...' comments with stream positions via Lark lexing."""
-    raw: list[RawComment] = []
-    tokens = list(_COMMENT_LEXER.lex(source))
-
-    open_brace_index = 0
-    close_paren_index = 0
-
-    for token in tokens:
-        if token.type == "LEFT_CURLY_BRACE":
-            open_brace_index += 1
-        elif token.type == "RIGHT_PARENTHESIS":
-            close_paren_index += 1
-
-        if token.type != "COMMENT":
+    # Edits keyed by output position. "after" edits (end-of-line comments) are
+    # applied before "before" edits (own-line comments) at the same position.
+    after: dict[int, list[str]] = {}
+    before: dict[int, list[str]] = {}
+    at_end: list[str] = []
+    for c in comments:
+        out_prev = matched_before(c.prev_token) if c.inline else None
+        if out_prev is not None:
+            after.setdefault(out_prev, []).append(c.value)
             continue
-
-        start_pos = _pos_start(token)
-        end_pos = _end_pos_fallback(token)
-        line = getattr(token, "line", None)
-        column = getattr(token, "column", None)
-        value = token.value
-
-        if start_pos is None:
-            line_start_pos = 0
+        if c.next_token is None:
+            at_end.append(c.value)  # own line after the last token
+            continue
+        out_next = matched_after(c.next_token)
+        if out_next is not None:
+            before.setdefault(out_next, []).append(c.value)
+            continue
+        out_prev = matched_before(c.prev_token)
+        if out_prev is not None:
+            after.setdefault(out_prev, []).append(c.value)
         else:
-            line_start_pos = source.rfind("\n", 0, start_pos) + 1
-        prefix = source[line_start_pos:start_pos] if start_pos is not None else ""
-        inline = prefix.strip(" \t") != ""
+            at_end.append(c.value)
 
-        last_non_ws = prefix.rstrip(" \t")[-1:] if inline else ""
+    return _apply(formatted, output_tokens, after, before, at_end, indent)
 
-        after_open_brace_index = open_brace_index if last_non_ws == "{" else None
-        after_close_paren_index = close_paren_index if last_non_ws == ")" else None
 
-        raw.append(
-            RawComment(
-                value=value,
-                start_pos=start_pos,
-                end_pos=end_pos,
-                line=line,
-                column=column,
+def _lex(text: str) -> list[_Lexeme]:
+    lexemes = []
+    for token in _COMMENT_LEXER.lex(text):
+        start = token.start_pos or 0
+        end = token.end_pos if token.end_pos is not None else start + len(token)
+        lexemes.append(_Lexeme(_key(token), start, end, str(token)))
+    return lexemes
+
+
+def _key(token: Token) -> str:
+    if token.type == "COMMENT":
+        return "#"
+    text = str(token)
+    if token.type in ("NIL", "ANON"):
+        return _WHITESPACE.sub("", text)
+    # Keywords are upper-cased by the formatter; IRIs, names and strings are
+    # unchanged, so upper-casing both sides compares them correctly.
+    return text.upper()
+
+
+def _lex_source(source: str) -> tuple[list[_Lexeme], list[_Comment]]:
+    lexemes = _lex(source)
+    tokens = [lexeme for lexeme in lexemes if lexeme.key != "#"]
+    comments: list[_Comment] = []
+    seen = 0  # number of source tokens before the current comment
+    for lexeme in lexemes:
+        if lexeme.key != "#":
+            seen += 1
+            continue
+        line_start = source.rfind("\n", 0, lexeme.start) + 1
+        inline = source[line_start : lexeme.start].strip() != ""
+        comments.append(
+            _Comment(
+                value=lexeme.value.rstrip(),
                 inline=inline,
-                after_open_brace_index=after_open_brace_index,
-                after_close_paren_index=after_close_paren_index,
+                prev_token=seen - 1 if seen else None,
+                next_token=seen if seen < len(tokens) else None,
             )
         )
+    return tokens, comments
 
-    return raw
+
+def _align(source: list[_Lexeme], output: list[_Lexeme]) -> dict[int, int]:
+    """Map source token indexes to output token indexes."""
+    # Fast path: the output is usually the source with some tokens dropped.
+    match: dict[int, int] = {}
+    j = 0
+    for i, token in enumerate(source):
+        if j < len(output) and token.key == output[j].key:
+            match[i] = j
+            j += 1
+    if j == len(output):
+        return match
+    # Otherwise (for example a tree edited after parsing) use a full diff.
+    matcher = SequenceMatcher(
+        None, [t.key for t in source], [t.key for t in output], autojunk=False
+    )
+    match = {}
+    for block in matcher.get_matching_blocks():
+        for k in range(block.size):
+            match[block.a + k] = block.b + k
+    return match
 
 
-def attach_comments(tree: Tree[Any], raw_comments: list[RawComment]) -> None:
-    """Attach comment metadata to a parsed tree for later serialization.
+def _line_indent(text: str, pos: int) -> str:
+    line_start = text.rfind("\n", 0, pos) + 1
+    line = text[line_start:]
+    return line[: len(line) - len(line.lstrip(" \t"))]
 
-    This does not change the tree structure; it records comments and anchors them
-    to the nearest significant token (or EOF) using stream positions.
-    """
-    tokens = _significant_tokens_in_source_order(tree)
-    token_starts: list[int | None] = [_pos_start(t) for t in tokens]
-    token_ends: list[int | None] = [_end_pos_fallback(t) for t in tokens]
-    token_lines: list[int | None] = [getattr(t, "line", None) for t in tokens]
 
-    comments_by_index: dict[int, list[str]] = {}
-    inline_after_token: dict[int, list[str]] = {}
-    inline_after_open_brace: dict[int, list[str]] = {}
-    inline_after_close_paren: dict[int, list[str]] = {}
-    eof_comments: list[str] = []
+def _apply(
+    text: str,
+    tokens: list[_Lexeme],
+    after: dict[int, list[str]],
+    before: dict[int, list[str]],
+    at_end: list[str],
+    indent: str,
+) -> str:
+    n = len(tokens)
+    if n == 0:
+        return "\n".join([*at_end, text]) if at_end else text
 
-    for c in raw_comments:
-        if c.after_open_brace_index is not None:
-            inline_after_open_brace.setdefault(c.after_open_brace_index, []).append(
-                c.value
-            )
-            continue
-        if c.after_close_paren_index is not None:
-            inline_after_close_paren.setdefault(c.after_close_paren_index, []).append(
-                c.value
-            )
-            continue
+    def mid_line(k: int) -> bool:
+        """True if token k shares its output line with token k - 1."""
+        return 0 < k < n and "\n" not in text[tokens[k - 1].end : tokens[k].start]
 
-        if c.inline:
-            # Anchor inline comments to the nearest preceding token (by end_pos).
-            c_start = c.start_pos
-            if c_start is not None and c.line is not None:
-                best: int | None = None
-                for i in range(len(tokens) - 1, -1, -1):
-                    end = token_ends[i]
-                    if token_lines[i] == c.line and end is not None and end <= c_start:
-                        best = i
-                        break
-                if best is not None:
-                    inline_after_token.setdefault(best, []).append(c.value)
-                    continue
-            if c_start is not None:
-                # Fallback without line constraint.
-                best2: int | None = None
-                for i in range(len(tokens) - 1, -1, -1):
-                    end = token_ends[i]
-                    if end is not None and end <= c_start:
-                        best2 = i
-                        break
-                if best2 is not None:
-                    inline_after_token.setdefault(best2, []).append(c.value)
-                    continue
-            # Fall back to EOF if we can't find a reasonable anchor.
-            eof_comments.append(c.value)
-            continue
+    # "WHERE ⏎ # c ⏎ {" is formatted "WHERE {": keep the brace with its keyword
+    # and put the comments after the brace, where the block starts.
+    for k in range(1, n):
+        if tokens[k].value == "{" and mid_line(k) and (k in before or k - 1 in after):
+            moved = after.pop(k - 1, []) + before.pop(k, [])
+            after[k] = moved + after.get(k, [])
 
-        # Prefer anchoring based on end_pos; if unavailable, fall back to start_pos.
-        c_end = c.end_pos if c.end_pos is not None else c.start_pos
+    # Rebuild the text gap by gap; gap k lies before token k (gap n is the end).
+    pieces: list[str] = []
+    for k in range(n + 1):
+        gap_start = tokens[k - 1].end if k > 0 else 0
+        gap_end = tokens[k].start if k < n else len(text)
+        gap = text[gap_start:gap_end]
+        a = after.get(k - 1, [])
+        b = before.get(k, [])
+        if a or b:
+            gap = _fill_gap(text, tokens, k, gap, a, b, indent, mid_line(k))
+        pieces.append(gap)
+        if k < n:
+            pieces.append(text[tokens[k].start : tokens[k].end])
 
-        anchor_idx: int | None = None
-        if c_end is not None:
-            for i, t_start in enumerate(token_starts):
-                if t_start is not None and t_start >= c_end:
-                    anchor_idx = i
-                    break
+    result = "".join(pieces)
+    if at_end:
+        result = result.rstrip("\n") + "".join(f"\n{v}" for v in at_end)
+    return result
 
-        if anchor_idx is None:
-            # Comment at EOF (or no usable positions).
-            eof_comments.append(c.value)
-        else:
-            comments_by_index.setdefault(anchor_idx, []).append(c.value)
 
-    # Store metadata for the serializer.
-    tree.meta.sparql_comments_raw = raw_comments  # type: ignore[attr-defined]
-    tree.meta.sparql_comments = {**comments_by_index, "eof": eof_comments}  # type: ignore[attr-defined]
-    tree.meta.sparql_comment_token_ids = [id(t) for t in tokens]  # type: ignore[attr-defined]
-    tree.meta.sparql_inline_comments_after_token = inline_after_token  # type: ignore[attr-defined]
-    tree.meta.sparql_inline_comments_after_open_brace = inline_after_open_brace  # type: ignore[attr-defined]
-    tree.meta.sparql_inline_comments_after_close_paren = inline_after_close_paren  # type: ignore[attr-defined]
+def _fill_gap(
+    text: str,
+    tokens: list[_Lexeme],
+    k: int,
+    gap: str,
+    after_prev: list[str],
+    before_next: list[str],
+    indent: str,
+    mid_line: bool,
+) -> str:
+    n = len(tokens)
+    next_indent = _line_indent(text, tokens[k].start) if k < n else ""
+
+    if mid_line:
+        # Both tokens are on one line: end the line with the comments and
+        # continue on an indented line.
+        cont = next_indent + indent
+        out = ""
+        for j, v in enumerate(after_prev):
+            out += f" {v}" if j == 0 else f"\n{cont}{v}"
+        for v in before_next:
+            out += f"\n{cont}{v}"
+        return out + f"\n{cont}"
+
+    # The next token starts a new line (or there is no next token).
+    out = ""
+    if after_prev:
+        out += f" {after_prev[0]}"
+        for v in after_prev[1:]:
+            out += f"\n{next_indent}{v}"
+    newline = gap.rfind("\n")
+    head, tail = (gap[: newline + 1], gap[newline + 1 :]) if newline >= 0 else ("", gap)
+    if not before_next:
+        return out + gap
+    comment_indent = next_indent
+    if k < n and tokens[k].value in _CLOSERS:
+        comment_indent += indent  # keep the comment inside the block
+    lines = "".join(f"{comment_indent}{v}\n" for v in before_next)
+    if k == 0:
+        return lines + gap
+    if not head:
+        head = "\n"
+        tail = next_indent
+    return out + head + lines + tail

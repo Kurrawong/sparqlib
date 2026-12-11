@@ -35,8 +35,8 @@ EXAMPLE_QUERY = (
 
 
 EXPECTED_FORMATTED = (
-    'SELECT ?search_result_uri ?predicate ?match ?weight (URI(CONCAT ("urn:hash:", '
-    "SHA256(CONCAT (STR(?search_result_uri), STR(?predicate), STR(?match), "
+    'SELECT ?search_result_uri ?predicate ?match ?weight (URI(CONCAT("urn:hash:", '
+    "SHA256(CONCAT(STR(?search_result_uri), STR(?predicate), STR(?match), "
     "STR(?weight))))) AS ?hashID)\n"
     "WHERE {\n"
     "  SELECT ?search_result_uri ?predicate ?match (SUM(?w) AS ?weight)\n"
@@ -63,7 +63,7 @@ EXPECTED_FORMATTED = (
     "  }\n"
     "  GROUP BY ?search_result_uri ?predicate ?match\n"
     "}\n"
-    "ORDER BY DESC (?weight)"
+    "ORDER BY DESC(?weight)"
 )
 
 

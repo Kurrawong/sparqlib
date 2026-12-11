@@ -8,11 +8,7 @@ from lark import Token, Tree
 from lark.exceptions import LarkError, UnexpectedInput
 
 from sparqlib.comments import attach_comments, scan_raw_comments
-from sparqlib.parser import (
-    sparql_parser,
-    sparql_query_parser,
-    sparql_update_parser,
-)
+from sparqlib.parser import ParserAlgorithm, get_parser
 from sparqlib.serializer import SparqlSerializer
 
 ParserType = Literal["sparql", "sparql_update"]
@@ -39,6 +35,7 @@ __all__ = [
     "UpdateSubType",
     "SparqlStatementType",
     "ParserType",
+    "ParserAlgorithm",
 ]
 
 
@@ -171,6 +168,8 @@ def normalize_keyword_tokens(
 def validate(
     query: str,
     parser_type: ParserType | None = None,
+    *,
+    algorithm: ParserAlgorithm = "lalr",
 ) -> bool:
     """Validate a SPARQL query without serializing it.
 
@@ -184,26 +183,27 @@ def validate(
 
     :param query: Input query string.
     :param parser_type: Optional parser type. If provided, only that parser is used.
+    :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: True if the query is valid.
     :raises SparqlSyntaxError: If the query has a syntax error.
     :raises ValueError: If parser_type is not None, "sparql", or "sparql_update".
     """
     if parser_type is None:
         try:
-            sparql_parser.parse(query)
+            get_parser("unit", algorithm).parse(query)
             return True
         except (LarkError, UnexpectedInput) as e:
             raise _wrap_lark_error(e, "SPARQL query/update") from e
 
     if parser_type == "sparql":
         try:
-            sparql_query_parser.parse(query)
+            get_parser("query_unit", algorithm).parse(query)
             return True
         except (LarkError, UnexpectedInput) as e:
             raise _wrap_lark_error(e, "SPARQL query") from e
     elif parser_type == "sparql_update":
         try:
-            sparql_update_parser.parse(query)
+            get_parser("update_unit", algorithm).parse(query)
             return True
         except (LarkError, UnexpectedInput) as e:
             raise _wrap_lark_error(e, "SPARQL update") from e
@@ -219,6 +219,7 @@ def format_string(
     *,
     preserve_comments: bool = True,
     indent: str = "  ",
+    algorithm: ParserAlgorithm = "lalr",
 ) -> str:
     """Parse the input string and return a formatted version of it.
 
@@ -228,6 +229,7 @@ def format_string(
     :param parser_type: Optional parser type. If provided, only that parser is used.
     :param preserve_comments: Whether to preserve comments in the output.
     :param indent: The string to use for each level of indentation.
+    :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: Formatted query.
     :raises SparqlSyntaxError: If the query has a syntax error.
     """
@@ -237,14 +239,15 @@ def format_string(
             parser_type=parser_type,
             preserve_comments=preserve_comments,
             indent=indent,
+            algorithm=algorithm,
         )
 
     try:
         if preserve_comments:
-            tree = sparql_parser.parse(query)
+            tree = get_parser("unit", algorithm).parse(query)
             attach_comments(tree, scan_raw_comments(query))
         else:
-            tree = sparql_parser.parse(query)
+            tree = get_parser("unit", algorithm).parse(query)
     except (LarkError, UnexpectedInput) as e:
         raise _wrap_lark_error(e, "SPARQL query/update") from e
 
@@ -261,6 +264,7 @@ def format_string_explicit(
     *,
     preserve_comments: bool = True,
     indent: str = "  ",
+    algorithm: ParserAlgorithm = "lalr",
 ) -> str:
     """Parse the input string and return a formatted version of it.
 
@@ -271,15 +275,16 @@ def format_string_explicit(
     :param parser_type: The parser type, either "sparql" or "sparql_update".
     :param preserve_comments: Whether to preserve comments in the output.
     :param indent: The string to use for each level of indentation.
+    :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: Formatted query.
     :raises SparqlSyntaxError: If the query has a syntax error.
     :raises ValueError: If parser_type is not "sparql" or "sparql_update".
     """
     if parser_type == "sparql":
-        _parser = sparql_query_parser
+        _parser = get_parser("query_unit", algorithm)
         context = "SPARQL query"
     elif parser_type == "sparql_update":
-        _parser = sparql_update_parser
+        _parser = get_parser("update_unit", algorithm)
         context = "SPARQL update"
     else:
         raise ValueError(
@@ -304,7 +309,11 @@ def format_string_explicit(
 
 
 def format_query(
-    query: str, *, preserve_comments: bool = True, indent: str = "  "
+    query: str,
+    *,
+    preserve_comments: bool = True,
+    indent: str = "  ",
+    algorithm: ParserAlgorithm = "lalr",
 ) -> str:
     """Parse and format a SPARQL query.
 
@@ -314,16 +323,25 @@ def format_query(
     :param query: Input SPARQL query string.
     :param preserve_comments: Whether to preserve comments in the output.
     :param indent: The string to use for each level of indentation.
+    :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: Formatted query.
     :raises SparqlSyntaxError: If the query has a syntax error.
     """
     return format_string_explicit(
-        query, parser_type="sparql", preserve_comments=preserve_comments, indent=indent
+        query,
+        parser_type="sparql",
+        preserve_comments=preserve_comments,
+        indent=indent,
+        algorithm=algorithm,
     )
 
 
 def format_update(
-    query: str, *, preserve_comments: bool = True, indent: str = "  "
+    query: str,
+    *,
+    preserve_comments: bool = True,
+    indent: str = "  ",
+    algorithm: ParserAlgorithm = "lalr",
 ) -> str:
     """Parse and format a SPARQL update.
 
@@ -333,6 +351,7 @@ def format_update(
     :param query: Input SPARQL update string.
     :param preserve_comments: Whether to preserve comments in the output.
     :param indent: The string to use for each level of indentation.
+    :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: Formatted update.
     :raises SparqlSyntaxError: If the update has a syntax error.
     """
@@ -341,31 +360,34 @@ def format_update(
         parser_type="sparql_update",
         preserve_comments=preserve_comments,
         indent=indent,
+        algorithm=algorithm,
     )
 
 
-def validate_query(query: str) -> bool:
+def validate_query(query: str, *, algorithm: ParserAlgorithm = "lalr") -> bool:
     """Validate a SPARQL query without serializing it.
 
     This is a convenience function equivalent to validate(query, "sparql").
 
     :param query: Input SPARQL query string.
+    :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: True if the query is valid.
     :raises SparqlSyntaxError: If the query has a syntax error.
     """
-    return validate(query, parser_type="sparql")
+    return validate(query, parser_type="sparql", algorithm=algorithm)
 
 
-def validate_update(query: str) -> bool:
+def validate_update(query: str, *, algorithm: ParserAlgorithm = "lalr") -> bool:
     """Validate a SPARQL update without serializing it.
 
     This is a convenience function equivalent to validate(query, "sparql_update").
 
     :param query: Input SPARQL update string.
+    :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: True if the update is valid.
     :raises SparqlSyntaxError: If the update has a syntax error.
     """
-    return validate(query, parser_type="sparql_update")
+    return validate(query, parser_type="sparql_update", algorithm=algorithm)
 
 
 def parse(
@@ -373,6 +395,7 @@ def parse(
     parser_type: ParserType | None = None,
     *,
     preserve_comments: bool = True,
+    algorithm: ParserAlgorithm = "lalr",
 ) -> Tree[Any]:
     """Parse a SPARQL query or update and return the AST.
 
@@ -384,6 +407,7 @@ def parse(
 
     :param query: Input SPARQL query or update string.
     :param parser_type: Optional parser type. If None, tries both parsers.
+    :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: The parsed AST as a lark.Tree.
     :raises SparqlSyntaxError: If the query has a syntax error.
     :raises ValueError: If parser_type is not None, "sparql", or "sparql_update".
@@ -391,29 +415,29 @@ def parse(
     if parser_type is None:
         try:
             if preserve_comments:
-                tree = sparql_parser.parse(query)
+                tree = get_parser("unit", algorithm).parse(query)
                 attach_comments(tree, scan_raw_comments(query))
                 return tree
-            return sparql_parser.parse(query)
+            return get_parser("unit", algorithm).parse(query)
         except (LarkError, UnexpectedInput) as e:
             raise _wrap_lark_error(e, "SPARQL query/update") from e
 
     if parser_type == "sparql":
         try:
             if preserve_comments:
-                tree = sparql_query_parser.parse(query)
+                tree = get_parser("query_unit", algorithm).parse(query)
                 attach_comments(tree, scan_raw_comments(query))
                 return tree
-            return sparql_query_parser.parse(query)
+            return get_parser("query_unit", algorithm).parse(query)
         except (LarkError, UnexpectedInput) as e:
             raise _wrap_lark_error(e, "SPARQL query") from e
     elif parser_type == "sparql_update":
         try:
             if preserve_comments:
-                tree = sparql_update_parser.parse(query)
+                tree = get_parser("update_unit", algorithm).parse(query)
                 attach_comments(tree, scan_raw_comments(query))
                 return tree
-            return sparql_update_parser.parse(query)
+            return get_parser("update_unit", algorithm).parse(query)
         except (LarkError, UnexpectedInput) as e:
             raise _wrap_lark_error(e, "SPARQL update") from e
     else:
@@ -422,29 +446,49 @@ def parse(
         )
 
 
-def parse_query(query: str, *, preserve_comments: bool = True) -> Tree[Any]:
+def parse_query(
+    query: str,
+    *,
+    preserve_comments: bool = True,
+    algorithm: ParserAlgorithm = "lalr",
+) -> Tree[Any]:
     """Parse a SPARQL query and return the AST.
 
     This is a convenience function equivalent to parse(query, "sparql").
 
     :param query: Input SPARQL query string.
+    :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: The parsed AST as a lark.Tree.
     :raises SparqlSyntaxError: If the query has a syntax error.
     """
-    return parse(query, parser_type="sparql", preserve_comments=preserve_comments)
+    return parse(
+        query,
+        parser_type="sparql",
+        preserve_comments=preserve_comments,
+        algorithm=algorithm,
+    )
 
 
-def parse_update(query: str, *, preserve_comments: bool = True) -> Tree[Any]:
+def parse_update(
+    query: str,
+    *,
+    preserve_comments: bool = True,
+    algorithm: ParserAlgorithm = "lalr",
+) -> Tree[Any]:
     """Parse a SPARQL update and return the AST.
 
     This is a convenience function equivalent to parse(query, "sparql_update").
 
     :param query: Input SPARQL update string.
+    :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: The parsed AST as a lark.Tree.
     :raises SparqlSyntaxError: If the update has a syntax error.
     """
     return parse(
-        query, parser_type="sparql_update", preserve_comments=preserve_comments
+        query,
+        parser_type="sparql_update",
+        preserve_comments=preserve_comments,
+        algorithm=algorithm,
     )
 
 
@@ -591,6 +635,8 @@ def statement_type(tree: Tree[Any]) -> SparqlStatementType:
 def statement_type_from_string(
     query: str,
     parser_type: ParserType | None = None,
+    *,
+    algorithm: ParserAlgorithm = "lalr",
 ) -> SparqlStatementType:
     """Parse a SPARQL string and determine its statement type and sub-type.
 
@@ -598,9 +644,12 @@ def statement_type_from_string(
 
     :param query: Input SPARQL query or update string.
     :param parser_type: Optional parser type. If None, uses unified grammar.
+    :param algorithm: Parsing algorithm, "lalr" (default) or "earley".
     :return: A SparqlStatementType with the type and subtype.
     :raises SparqlSyntaxError: If the query has a syntax error.
     :raises SparqlTypeError: If the statement type cannot be determined.
     """
-    tree = parse(query, parser_type=parser_type, preserve_comments=False)
+    tree = parse(
+        query, parser_type=parser_type, preserve_comments=False, algorithm=algorithm
+    )
     return statement_type(tree)

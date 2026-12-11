@@ -103,11 +103,11 @@ print(no_comments)
 
 Notes:
 
-- Comments are preserved using **stable anchoring** (nearby-token association), not exact original spacing.
-- Comments are emitted as **standalone lines** by default for safety, but common inline forms are preserved:
-  - `SELECT ?x # comment` (inline after a token)
-  - `WHERE { # comment` (inline after `{`)
-  - `FILTER(... ) # comment` (inline after `)`)
+- The query is formatted without its comments first, then each comment is put back next to
+  the tokens it sat between in the source, so formatting never moves a comment to another clause.
+- A comment that ended a line in the source still ends a line (`SELECT ?x # comment`,
+  `WHERE { # comment`); a comment on its own line stays on its own line, indented with the block.
+- Exact original spacing is not kept.
 
 For advanced usage with the AST:
 

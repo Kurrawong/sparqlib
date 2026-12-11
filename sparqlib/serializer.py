@@ -6,7 +6,7 @@ from typing import Any, TypedDict
 
 from lark import Token, Tree
 
-from sparqlib.comments import reinsert_comments, source_of
+from sparqlib.comments import collapse_empty_braces, reinsert_comments, source_of
 
 
 class SerializerError(Exception):
@@ -529,6 +529,7 @@ class SparqlSerializer(IterativeTreeVisitor):
 
     def visit_topdown(self, tree: Tree[Any]) -> str:
         super().visit_topdown(tree)
+        self._parts = [collapse_empty_braces(self.result)]
         if self._preserve_comments:
             # Comments are put back into the formatted text afterwards, matched
             # to the tokens they were next to in the source (see comments.py).
@@ -594,6 +595,17 @@ class SparqlSerializer(IterativeTreeVisitor):
         # After emitting full lines, suppress any pending space.
         self._no_space_after = False
 
+    # Built-ins that the SPARQL 1.1 recommendation writes in camel case.
+    MIXED_CASE_KEYWORDS = {
+        "ISIRI": "isIRI",
+        "ISURI": "isURI",
+        "ISBLANK": "isBlank",
+        "ISLITERAL": "isLiteral",
+        "ISNUMERIC": "isNumeric",
+        "SAMETERM": "sameTerm",
+        "LANGMATCHES": "langMatches",
+    }
+
     def _format_keyword_value(self, value: str) -> str:
         stripped = value.strip()
         if not stripped:
@@ -603,7 +615,8 @@ class SparqlSerializer(IterativeTreeVisitor):
             return value
         leading = value[: len(value) - len(value.lstrip())]
         trailing = value[len(value.rstrip()) :]
-        return f"{leading}{upper}{trailing}"
+        canonical = self.MIXED_CASE_KEYWORDS.get(upper, upper)
+        return f"{leading}{canonical}{trailing}"
 
     def _indent_prefix(self, extra: int = 0) -> str:
         level = self._indent + extra
@@ -631,6 +644,12 @@ class SparqlSerializer(IterativeTreeVisitor):
 
     def _handle_token(self, token: Token) -> None:
         """Handles a Token by appending its value to the result parts."""
+        if token.type == "INDENT":
+            self._indent += 1
+            return
+        if token.type == "DEDENT":
+            self._indent -= 1
+            return
         if token.type == "COMMENT":
             # A COMMENT token placed in the tree by hand (source comments are
             # reinserted after formatting, see visit_topdown).
@@ -766,7 +785,7 @@ class SparqlSerializer(IterativeTreeVisitor):
             "prologue": {"enter": cls._prologue_enter, "exit": None},
             "select_query": {"enter": None, "exit": None},
             "construct_query": {"enter": None, "exit": None},
-            "describe_query": {"enter": None, "exit": None},
+            "describe_query": {"enter": cls._describe_query_enter, "exit": None},
             "ask_query": {"enter": None, "exit": None},
             "construct_construct_template": {
                 "enter": cls._construct_construct_template_enter,
@@ -1234,34 +1253,43 @@ class SparqlSerializer(IterativeTreeVisitor):
         and return True to skip standard child traversal. This simplifies the logic
         as the prologue structure is flat and rigid.
         """
-        base_decls = [
-            c for c in tree.children if isinstance(c, Tree) and c.data == "base_decl"
-        ]
-        prefix_decls = [
-            c for c in tree.children if isinstance(c, Tree) and c.data == "prefix_decl"
-        ]
+        decls = [c for c in tree.children if isinstance(c, Tree)]
+        if decls and "".join(self._parts).strip():
+            # The prologue of a later update operation: separate it from the
+            # previous operation with a blank line, as between other operations.
+            self._trim_trailing_space()
+            while not "".join(self._parts[-2:]).endswith("\n\n"):
+                self._parts.append("\n")
 
-        for base_decl in base_decls:
-            base_node = _safe_get_child(base_decl, 0, Tree, "base_decl")
-            base_token = _safe_get_child(base_node, 0, Token, "base")
-            iriref_token = _safe_get_child(base_decl, 1, Token, "base_decl.iriref")
-            base_value = self._format_keyword_value(base_token.value)
-            self._parts.append(f"{base_value} {iriref_token.value}\n")
-
-        for prefix_decl in prefix_decls:
-            prefix_node = _safe_get_child(prefix_decl, 0, Tree, "prefix_decl")
-            prefix_token = _safe_get_child(prefix_node, 0, Token, "prefix")
-            pname_ns_node = _safe_get_child(
-                prefix_decl, 1, Tree, "prefix_decl.pname_ns"
-            )
-            pname_ns_token = _safe_get_child(pname_ns_node, 0, Token, "pname_ns")
-            iriref_token = _safe_get_child(prefix_decl, 2, Token, "prefix_decl.iriref")
-            prefix_value = self._format_keyword_value(prefix_token.value)
-            self._parts.append(
-                f"{prefix_value} {pname_ns_token.value} {iriref_token.value}\n"
-            )
+        # Keep BASE and PREFIX in source order: a relative IRI in a PREFIX is
+        # resolved against the BASE declared before it.
+        for decl in decls:
+            if decl.data == "base_decl":
+                base_node = _safe_get_child(decl, 0, Tree, "base_decl")
+                base_token = _safe_get_child(base_node, 0, Token, "base")
+                iriref_token = _safe_get_child(decl, 1, Token, "base_decl.iriref")
+                base_value = self._format_keyword_value(base_token.value)
+                self._parts.append(f"{base_value} {iriref_token.value}\n")
+            elif decl.data == "prefix_decl":
+                prefix_node = _safe_get_child(decl, 0, Tree, "prefix_decl")
+                prefix_token = _safe_get_child(prefix_node, 0, Token, "prefix")
+                pname_ns_node = _safe_get_child(decl, 1, Tree, "prefix_decl.pname_ns")
+                pname_ns_token = _safe_get_child(pname_ns_node, 0, Token, "pname_ns")
+                iriref_token = _safe_get_child(decl, 2, Token, "prefix_decl.iriref")
+                prefix_value = self._format_keyword_value(prefix_token.value)
+                self._parts.append(
+                    f"{prefix_value} {pname_ns_token.value} {iriref_token.value}\n"
+                )
 
         self._parts.append("\n")
+        return True
+
+    def _describe_query_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
+        for child in reversed(tree.children):
+            if isinstance(child, Token) and child.type == "ASTERIX":
+                # Keep the space before "*": "DESCRIBE *", as for SELECT.
+                child = Token("SELECT_ASTERIX", "*")
+            self._stack.append((child, TraversalPhase.ENTER, context))
         return True
 
     def _select_clause_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
@@ -1368,11 +1396,10 @@ class SparqlSerializer(IterativeTreeVisitor):
         else:
             self._parts.append(f"\n{self._indent_prefix()}{prefix}")
 
-        # Traverse children in reverse order, excluding keywords
-        for i in range(len(tree.children) - 1, -1, -1):
-            child = tree.children[i]
-            if child is not group_token and child is not by_token:
-                self._stack.append((child, TraversalPhase.ENTER, context))
+        conditions = [
+            c for c in tree.children if c is not group_token and c is not by_token
+        ]
+        self._push_space_separated(conditions, context)
         return True
 
     def _having_clause_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
@@ -1385,10 +1412,8 @@ class SparqlSerializer(IterativeTreeVisitor):
             else:
                 self._parts.append(f"\n{self._indent_prefix()}{having_value} ")
 
-        for i in range(len(tree.children) - 1, -1, -1):
-            child = tree.children[i]
-            if child is not having_token:
-                self._stack.append((child, TraversalPhase.ENTER, context))
+        conditions = [c for c in tree.children if c is not having_token]
+        self._push_space_separated(conditions, context)
         return True
 
     def _order_clause_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
@@ -1410,12 +1435,21 @@ class SparqlSerializer(IterativeTreeVisitor):
         conditions = [
             c for c in tree.children if c is not order_token and c is not by_token
         ]
-        for i in range(len(conditions) - 1, -1, -1):
-            self._stack.append((conditions[i], TraversalPhase.ENTER, context))
-            if i > 0:
-                # SPACE adds one space only if the previous condition lacks one.
-                self._stack.append((Token("SPACE", ""), TraversalPhase.ENTER, context))
+        self._push_space_separated(conditions, context)
         return True
+
+    def _push_space_separated(
+        self, nodes: list[Tree[Any] | Token], context: dict[str, Any]
+    ) -> None:
+        """Push GROUP BY, HAVING or ORDER BY conditions with a space between.
+
+        SPACE adds a space only when the previous condition does not already end
+        with one, so "STR(?a) ?b" does not become "STR(?a)?b".
+        """
+        for i in range(len(nodes) - 1, -1, -1):
+            self._stack.append((nodes[i], TraversalPhase.ENTER, context))
+            if i > 0:
+                self._stack.append((Token("SPACE", ""), TraversalPhase.ENTER, context))
 
     def _limit_clause_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
         # INTEGER is a token type, not value. The value is variable.
@@ -1501,16 +1535,23 @@ class SparqlSerializer(IterativeTreeVisitor):
             for c in tree.children
             if isinstance(c, Tree) and c.data == "verb_object_list"
         ]
+        # Lay out like the WHERE-clause version (property_list_path_not_empty):
+        # " ;" ends the line and later predicates are indented one level, along
+        # with anything nested in them.
+        if len(verb_object_lists) > 1:
+            self._stack.append((Token("DEDENT", ""), TraversalPhase.ENTER, context))
         for i in range(len(verb_object_lists) - 1, -1, -1):
             self._stack.append((verb_object_lists[i], TraversalPhase.ENTER, context))
             if i > 0:
                 self._stack.append(
                     (
-                        Token("RAW", f";\n{self._indent_prefix()}"),
+                        Token("DOT_NEWLINE", f" ;\n{self._indent_prefix(1)}"),
                         TraversalPhase.ENTER,
                         context,
                     )
                 )
+            if i == 1:
+                self._stack.append((Token("INDENT", ""), TraversalPhase.ENTER, context))
         return True
 
     def _construct_triples_template_exit(
@@ -1787,6 +1828,8 @@ class SparqlSerializer(IterativeTreeVisitor):
         child_context = {k: v for k, v in context.items() if k != "indent_inc"}
         for child in reversed(tree.children):
             if isinstance(child, Token) and child.type == "DOT":
+                # Keep a final "." too: unlike WHERE blocks, the template keeps
+                # DOT in the parse tree, so dropping it would change the tree.
                 self._stack.append(
                     (Token("DOT_NEWLINE", " .\n"), TraversalPhase.ENTER, child_context)
                 )
@@ -2106,13 +2149,10 @@ class SparqlSerializer(IterativeTreeVisitor):
                     (Token("SELECT_ASTERIX", "*"), TraversalPhase.ENTER, context)
                 )
             elif isinstance(child, Token):
-                self._stack.append(
-                    (
-                        Token("RAW", self._raw_token_value(child.value)),
-                        TraversalPhase.ENTER,
-                        context,
-                    )
-                )
+                value = self._raw_token_value(child.value)
+                if child.type == "EQUALS" or child.value.upper() == "SEPARATOR":
+                    value = value.strip()  # "SEPARATOR=", as the spec writes it
+                self._stack.append((Token("RAW", value), TraversalPhase.ENTER, context))
             else:
                 self._stack.append((child, TraversalPhase.ENTER, context))
         return True

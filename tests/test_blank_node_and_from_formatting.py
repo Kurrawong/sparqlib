@@ -119,8 +119,8 @@ FROM <urn:qali:graph:geographical-names>
 WHERE {
   ?s a addr:Address ;
     sdo:hasPart [
-      sdo:additionalType apt:locality;
-      sdo:value <https://linked.data.gov.au/dataset/qld-addr/gn/19896>
+      sdo:additionalType apt:locality ;
+        sdo:value <https://linked.data.gov.au/dataset/qld-addr/gn/19896>
     ]
 }
 LIMIT 1"""

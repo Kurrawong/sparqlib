@@ -294,3 +294,19 @@ def test_no_double_spaces(query: str, expected: str):
     formatted = sparqlib.format_query(query)
     assert expected in formatted
     assert "  " not in formatted.replace("\n  ", "\n")
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("SELECT ?v WHERE {} GROUP BY (?a AS ?v)", "GROUP BY (?a AS ?v)"),
+        ("SELECT ?v WHERE {} GROUP BY (?a) ?b", "GROUP BY (?a) ?b"),
+        ("SELECT * WHERE { BIND(1 AS ?x) ?s ?p ?o }", "BIND (1 AS ?x)\n"),
+        ("CONSTRUCT WHERE { ?s ?p ?o }", "CONSTRUCT\nWHERE"),
+        ("SELECT * WHERE { ( \n) <p> ( ?a ?b ) }", "() <p> (?a ?b)"),
+    ],
+)
+def test_tidy_spacing(query: str, expected: str):
+    formatted = sparqlib.format_query(query)
+    assert expected in formatted
+    assert not any(line.endswith(" ") for line in formatted.splitlines())

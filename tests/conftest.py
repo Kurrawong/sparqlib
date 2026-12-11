@@ -23,7 +23,12 @@ def assert_trees_equal(
             assert n1 == n2  # This will fail and show the type mismatch
 
         if isinstance(n1, lark.Token):
-            assert n1 == n2
+            if n1.type == "NIL" and isinstance(n2, lark.Token):
+                # Whitespace inside NIL ("( )") is insignificant; the
+                # serializer always writes "()".
+                assert n2.type == "NIL"
+            else:
+                assert n1 == n2
         elif isinstance(n1, lark.Tree):
             # n2 is guaranteed to be a Tree here because of the type check above
             assert isinstance(n2, lark.Tree)

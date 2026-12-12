@@ -12,7 +12,8 @@ FORMATTED_QUERY = """\
 SELECT ?s
 WHERE {
   ?s ?p ?o
-}"""
+}
+"""
 INVALID_QUERY = "SELECT ?s WHERE { ?s ?p"
 
 
@@ -132,3 +133,35 @@ def test_version_command():
     result = runner.invoke(app, ["version"])
     assert result.exit_code == 0
     assert result.stdout.strip() != ""
+
+
+def test_format_keeps_final_newline_and_skips_unchanged_files(tmp_path: Path):
+    file = tmp_path / "a.rq"
+    file.write_text(FORMATTED_QUERY, encoding="utf-8")
+    assert runner.invoke(app, ["format", "--check", str(file)]).exit_code == 0
+    before = file.stat().st_mtime_ns
+    result = runner.invoke(app, ["format", str(file)])
+    assert result.exit_code == 0
+    assert "Unchanged" in result.output
+    assert file.stat().st_mtime_ns == before
+    unformatted = tmp_path / "b.rq"
+    unformatted.write_text(VALID_QUERY, encoding="utf-8")
+    runner.invoke(app, ["format", str(unformatted)])
+    assert unformatted.read_text(encoding="utf-8") == FORMATTED_QUERY
+
+
+def test_format_reports_unreadable_file_and_continues(tmp_path: Path):
+    (tmp_path / "a.rq").write_bytes(b"\xff\xfe not utf-8")
+    (tmp_path / "b.rq").write_text(VALID_QUERY, encoding="utf-8")
+    result = runner.invoke(app, ["format", str(tmp_path)])
+    assert result.exit_code == 1
+    assert "Error in" in result.output
+    assert (tmp_path / "b.rq").read_text(encoding="utf-8") == FORMATTED_QUERY
+
+
+def test_format_algorithm_option(valid_file: Path):
+    result = runner.invoke(app, ["format", "--algorithm", "earley", str(valid_file)])
+    assert result.exit_code == 0
+    assert valid_file.read_text(encoding="utf-8") == FORMATTED_QUERY
+    bad = runner.invoke(app, ["format", "--algorithm", "cyk", str(valid_file)])
+    assert bad.exit_code != 0

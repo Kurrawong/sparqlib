@@ -7,9 +7,12 @@ except ImportError as e:
 
 import importlib.metadata
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
+
+from lark.exceptions import LarkError
 
 from sparqlib import SparqlSyntaxError, format_string
+from sparqlib.serializer import SerializerError
 
 SPARQL_EXTENSIONS = (".rq", ".sparql")
 
@@ -49,6 +52,13 @@ def format(
             "Exits non-zero if changes would be made.",
         ),
     ] = False,
+    algorithm: Annotated[
+        Literal["lalr", "earley"],
+        typer.Option(
+            "--algorithm",
+            help="Parsing algorithm: lalr (default) or the slower earley fallback.",
+        ),
+    ] = "lalr",
 ) -> None:
     """Format SPARQL files in-place."""
     files = _collect_files(path)
@@ -62,17 +72,28 @@ def format(
     for file in files:
         try:
             content = file.read_text(encoding="utf-8")
-            formatted = format_string(content, parser_type=None)
+            # Files end with a newline; format_string strips surrounding whitespace.
+            formatted = (
+                format_string(content, parser_type=None, algorithm=algorithm) + "\n"
+            )
             if check:
                 if content != formatted:
                     typer.echo(f"Would reformat {file}", err=True)
                     would_change += 1
                 else:
                     typer.echo(f"OK {file}")
+            elif content == formatted:
+                typer.echo(f"Unchanged {file}")
             else:
                 file.write_text(formatted, encoding="utf-8")
                 typer.echo(f"Formatted {file}")
-        except SparqlSyntaxError as e:
+        except (
+            SparqlSyntaxError,
+            SerializerError,
+            LarkError,
+            OSError,
+            UnicodeDecodeError,
+        ) as e:
             typer.echo(f"Error in {file}: {e}", err=True)
             errors += 1
 

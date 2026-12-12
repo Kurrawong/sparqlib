@@ -186,3 +186,31 @@ def test_format_keeps_crlf_line_endings(tmp_path: Path):
     runner.invoke(app, ["format", str(tmp_path)])
     assert formatted.read_bytes() == crlf
     assert unformatted.read_bytes() == crlf
+
+
+def test_format_round_trips_crlf_multiline_literals(tmp_path: Path):
+    file = tmp_path / "a.rq"
+    file.write_bytes(b'SELECT * WHERE {\r\n  ?s <p> """a\r\nb"""\r\n}\r\n')
+    expected = b'SELECT *\r\nWHERE {\r\n  ?s <p> """a\r\nb"""\r\n}\r\n'
+    runner.invoke(app, ["format", str(file)])
+    assert file.read_bytes() == expected
+    second = runner.invoke(app, ["format", str(file)])
+    assert "Unchanged" in second.output
+    assert runner.invoke(app, ["format", "--check", str(file)]).exit_code == 0
+    assert file.read_bytes() == expected
+
+
+def test_format_follows_the_first_line_ending(tmp_path: Path):
+    file = tmp_path / "a.rq"
+    file.write_bytes(b"SELECT ?s\nWHERE {\r\n  ?s ?p ?o }\n")
+    runner.invoke(app, ["format", str(file)])
+    assert file.read_bytes() == FORMATTED_QUERY.encode()
+
+
+def test_format_keeps_a_utf8_bom(tmp_path: Path):
+    file = tmp_path / "a.rq"
+    file.write_bytes(b"\xef\xbb\xbf" + VALID_QUERY.encode())
+    result = runner.invoke(app, ["format", str(file)])
+    assert result.exit_code == 0, result.output
+    assert file.read_bytes() == b"\xef\xbb\xbf" + FORMATTED_QUERY.encode()
+    assert runner.invoke(app, ["format", "--check", str(file)]).exit_code == 0

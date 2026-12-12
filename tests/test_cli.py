@@ -165,3 +165,24 @@ def test_format_algorithm_option(valid_file: Path):
     assert valid_file.read_text(encoding="utf-8") == FORMATTED_QUERY
     bad = runner.invoke(app, ["format", "--algorithm", "cyk", str(valid_file)])
     assert bad.exit_code != 0
+
+
+def test_format_leaves_empty_file_alone(tmp_path: Path):
+    file = tmp_path / "empty.rq"
+    file.write_text("", encoding="utf-8")
+    assert runner.invoke(app, ["format", "--check", str(file)]).exit_code == 0
+    runner.invoke(app, ["format", str(file)])
+    assert file.read_bytes() == b""
+
+
+def test_format_keeps_crlf_line_endings(tmp_path: Path):
+    crlf = FORMATTED_QUERY.replace("\n", "\r\n").encode()
+    formatted = tmp_path / "a.rq"
+    formatted.write_bytes(crlf)
+    unformatted = tmp_path / "b.rq"
+    unformatted.write_bytes(b"SELECT ?s\r\nWHERE { ?s ?p ?o }\r\n")
+    assert runner.invoke(app, ["format", "--check", str(formatted)]).exit_code == 0
+    assert runner.invoke(app, ["format", "--check", str(unformatted)]).exit_code == 1
+    runner.invoke(app, ["format", str(tmp_path)])
+    assert formatted.read_bytes() == crlf
+    assert unformatted.read_bytes() == crlf

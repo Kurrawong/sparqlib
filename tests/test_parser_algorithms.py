@@ -631,3 +631,11 @@ def test_comment_lexer_reuses_the_parser_that_parsed_the_query():
         "assert c._comment_lexer('query_unit', 'lalr').callback == {}"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+def test_crlf_line_endings_are_whitespace(algorithm: ParserAlgorithm):
+    query = "SELECT * # c\r\nWHERE {\r\n  ?s ?p ?o\r\n}\r\n"
+    formatted = sparqlib.format_string(query, algorithm=algorithm)
+    assert formatted == "SELECT * # c\nWHERE {\n  ?s ?p ?o\n}"
+    assert sparqlib.validate(query, algorithm=algorithm)

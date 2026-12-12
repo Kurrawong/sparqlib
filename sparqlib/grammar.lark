@@ -561,7 +561,7 @@ PN_LOCAL_ESC: "\\" ( "_" | "~" | "." | "-" | "!" | "$" | "&" | "'" | "(" | ")" |
 
 COMMENT: "#" /[^\n]/*
 
-%ignore /[ \t\n]/+
+%ignore /[ \t\r\n]/+
 %ignore COMMENT
 
 %import common.ESCAPED_STRING

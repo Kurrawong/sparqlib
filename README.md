@@ -42,6 +42,15 @@ Check if files are formatted without making changes:
 sparqlib format --check path/to/query.rq
 ```
 
+Files that are already formatted are left untouched. Formatted files end with a newline
+and keep their line endings (LF or CRLF).
+
+Use the slower Earley parser instead of the default LALR parser:
+
+```shell
+sparqlib format --algorithm earley path/to/directory/
+```
+
 ## Usage
 
 ```python

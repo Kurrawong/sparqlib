@@ -89,13 +89,23 @@ The serializer avoids repeated string concatenation. It maintains a list of stri
 
 ## Comment Handling
 
-The serializer supports preserving comments from the original SPARQL query. This is achieved through metadata attached to the Lark `Tree` during parsing.
+Comments are not part of the parse tree. The serializer formats the tree without them, then
+`sparqlib/comments.py` puts each comment back:
 
-- **Anchoring**: Comments are "anchored" to specific tokens. The serializer maintains a mapping (`_comment_map`) from token IDs to a list of comment strings.
-- **Inline vs. Block**: The serializer distinguishes between comments that should appear on their own line (block) and those that appear at the end of a line (inline).
-- **Emission**:
-  - `_emit_anchored_comments_for_token(token)` checks if any block comments are associated with the current token and emits them before the token itself.
-  - `_emit_inline_comments_after_token(token)` checks for inline comments and emits them immediately after the token, ensuring they are on the same line.
+- **Recording**: when `parse`, `format_string` and friends parse a query that has comments (the
+  LALR lexer reports each comment it skips), `attach_comments(tree, query, start, algorithm)` stores
+  the query text and the parser used on `tree.meta`. Queries without comments record nothing.
+- **Reinsertion**: after formatting, `SparqlSerializer.visit_topdown` calls
+  `reinsert_comments(source, formatted, indent, parser_key)`. It lexes the source and the
+  formatted text with a comment-keeping lexer built from that parser's terminals, then lines the two
+  token lists up: greedily first (the output is normally the source with some optional tokens
+  dropped), falling back to a `difflib` diff of the middle when the tree was edited after parsing.
+- **Placement**: a comment that ended a line of code stays at the end of the line, after the token
+  it followed (the rest of the formatted line moves to an indented continuation line). A comment on
+  its own line goes on its own line before the token that followed it, one level deeper before a
+  closing `}`, `)` or `]`. Comments after the last token go at the end.
+
+Hand-built trees can still carry `COMMENT` tokens, which the serializer writes on their own lines.
 
 ## Formatting and Indentation
 

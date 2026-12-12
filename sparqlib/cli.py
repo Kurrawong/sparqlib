@@ -5,11 +5,15 @@ except ImportError as e:
         "CLI requires the 'cli' extra. Install with: pip install sparqlib[cli]"
     ) from e
 
+import codecs
 import importlib.metadata
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
+
+from lark.exceptions import LarkError
 
 from sparqlib import SparqlSyntaxError, format_string
+from sparqlib.serializer import SerializerError
 
 SPARQL_EXTENSIONS = (".rq", ".sparql")
 
@@ -49,6 +53,13 @@ def format(
             "Exits non-zero if changes would be made.",
         ),
     ] = False,
+    algorithm: Annotated[
+        Literal["lalr", "earley"],
+        typer.Option(
+            "--algorithm",
+            help="Parsing algorithm: lalr (default) or the slower earley fallback.",
+        ),
+    ] = "lalr",
 ) -> None:
     """Format SPARQL files in-place."""
     files = _collect_files(path)
@@ -61,18 +72,40 @@ def format(
     errors = 0
     for file in files:
         try:
-            content = file.read_text(encoding="utf-8")
-            formatted = format_string(content, parser_type=None)
+            # Work on bytes so line endings and a UTF-8 BOM are kept as they are.
+            data = file.read_bytes()
+            bom = codecs.BOM_UTF8 if data.startswith(codecs.BOM_UTF8) else b""
+            content = data[len(bom) :].decode("utf-8")
+            # The first line ending decides the file's style. A CRLF file is
+            # formatted as LF and converted back, so the "\r\n" inside a
+            # multi-line literal round-trips instead of becoming "\r\r\n".
+            first_newline = content.find("\n")
+            crlf = first_newline > 0 and content[first_newline - 1] == "\r"
+            source = content.replace("\r\n", "\n") if crlf else content
+            text = format_string(source, parser_type=None, algorithm=algorithm)
+            if text:
+                text += "\n"  # files end with a newline; format_string strips it
+            if crlf:
+                text = text.replace("\n", "\r\n")
+            formatted = bom + text.encode("utf-8")
             if check:
-                if content != formatted:
+                if data != formatted:
                     typer.echo(f"Would reformat {file}", err=True)
                     would_change += 1
                 else:
                     typer.echo(f"OK {file}")
+            elif data == formatted:
+                typer.echo(f"Unchanged {file}")
             else:
-                file.write_text(formatted, encoding="utf-8")
+                file.write_bytes(formatted)
                 typer.echo(f"Formatted {file}")
-        except SparqlSyntaxError as e:
+        except (
+            SparqlSyntaxError,
+            SerializerError,
+            LarkError,
+            OSError,
+            UnicodeDecodeError,
+        ) as e:
             typer.echo(f"Error in {file}: {e}", err=True)
             errors += 1
 

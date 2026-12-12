@@ -42,6 +42,15 @@ Check if files are formatted without making changes:
 sparqlib format --check path/to/query.rq
 ```
 
+Files that are already formatted are left untouched. Formatted files end with a newline
+and keep their line endings (LF or CRLF).
+
+Use the slower Earley parser instead of the default LALR parser:
+
+```shell
+sparqlib format --algorithm earley path/to/directory/
+```
+
 ## Usage
 
 ```python
@@ -103,25 +112,66 @@ print(no_comments)
 
 Notes:
 
-- Comments are preserved using **stable anchoring** (nearby-token association), not exact original spacing.
-- Comments are emitted as **standalone lines** by default for safety, but common inline forms are preserved:
-  - `SELECT ?x # comment` (inline after a token)
-  - `WHERE { # comment` (inline after `{`)
-  - `FILTER(... ) # comment` (inline after `)`)
+- The query is formatted without its comments first, then each comment is put back next to
+  the tokens it sat between in the source, so formatting never moves a comment to another clause.
+- A comment that ended a line in the source still ends a line (`SELECT ?x # comment`,
+  `WHERE { # comment`); a comment on its own line stays on its own line, indented with the block.
+- Exact original spacing is not kept.
 
 For advanced usage with the AST:
 
 ```python
-from sparqlib.parser import sparql_query_parser
+import sparqlib
 from sparqlib.serializer import SparqlSerializer
 
-tree = sparql_query_parser.parse(query)
+tree = sparqlib.parse_query(query)  # records the source, for its comments
 serializer = SparqlSerializer()
 result = serializer.visit_topdown(tree)
 print(result)
 ```
 
+`sparqlib.parse`, `parse_query` and `parse_update` record the query's source on the
+tree when it has comments, and the serializer uses it to put the comments back; the tree itself has no
+comment nodes. A raw Lark parser from `sparqlib.parser.get_parser` records nothing, so
+its trees serialize without comments.
+
 ## Features
+
+### Parsing algorithm
+
+sparqlib parses with Lark's LALR parser by default. It runs in linear time, and its
+contextual lexer follows the SPARQL 1.1 rule of splitting input into tokens by longest
+match. For example, in `?o +1` the `+1` is the number +1, and in `<a><b>+11` the
+object is the number +11.
+
+Lark's Earley parser is available as a fallback. It is much slower on large queries and
+its lexer can split input differently (it reads `<a><b>+11` as the path `<b>+` followed
+by `11`). Use it if you depend on the trees that earlier sparqlib versions produced:
+
+```python
+import sparqlib
+
+tree = sparqlib.parse_query("SELECT * WHERE { ?s ?p ?o }", algorithm="earley")
+```
+
+Every `parse*`, `validate*` and `format_*` function, and `statement_type_from_string`,
+accepts `algorithm="lalr"` (default) or `algorithm="earley"`.
+
+To get a Lark parser directly, use `sparqlib.parser.get_parser(start, algorithm)`, where
+`start` is `"unit"` (query or update), `"query_unit"` or `"update_unit"`. Parsers are
+built on first use and reused for the rest of the process, including across threads.
+
+The module-level `sparql_parser`, `sparql_query_parser` and `sparql_update_parser`
+objects have been removed. Use `get_parser("unit")`, `get_parser("query_unit")` and
+`get_parser("update_unit")` instead.
+
+`sparqlib.comments.scan_raw_comments` and `RawComment` have been removed, and
+`attach_comments` now takes the query text (`attach_comments(tree, query)`) instead of a
+list of scanned comments. Use `sparqlib.parse(..., preserve_comments=True)` to get a
+tree whose comments the serializer puts back.
+
+Parse trees no longer carry source positions (`tree.meta.line`, `start_pos` and so on):
+recording them roughly doubled parse time and nothing in sparqlib reads them.
 
 ### Iterative Stack-Based Serializer
 
@@ -130,7 +180,7 @@ The SPARQL serializer uses an iterative stack-based approach, allowing serializa
 #### Deep Nesting Example
 
 ```python
-from sparqlib.parser import sparql_query_parser
+from sparqlib.parser import get_parser
 from sparqlib.serializer import SparqlSerializer
 
 # Create a deeply nested query string
@@ -138,7 +188,7 @@ depth = 2000
 query = "SELECT * WHERE { " + ("OPTIONAL { " * depth) + "?s ?p ?o" + (" }" * depth) + " }"
 
 # Parse and serialize (no RecursionError)
-tree = sparql_query_parser.parse(query)
+tree = get_parser("query_unit").parse(query)
 serializer = SparqlSerializer()
 result = serializer.visit_topdown(tree)
 print(f"Successfully serialized query with nesting depth {depth}")

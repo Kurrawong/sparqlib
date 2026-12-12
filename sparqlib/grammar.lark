@@ -274,9 +274,12 @@ path_elt_or_inverse: path_elt | CARET path_elt
 
 path_elt: path_primary path_mod?
 
-path_mod: PATH_MOD
+// "*" and "+" reuse the arithmetic terminals so that one token covers both
+// meanings and the parser decides from context. Separate terminals with the
+// same text collide in a standard (LALR) lexer.
+path_mod: PATH_MOD | ASTERIX | PLUS
 
-PATH_MOD: "?" | "*" | "+"
+PATH_MOD: "?"
 
 path_primary: iri | A | "!" path_negated_property_set | "(" path ")"
 
@@ -462,9 +465,9 @@ BLANK_NODE_LABEL: "_:" ( PN_CHARS_U | /[0-9]/ ) ((PN_CHARS|".")* PN_CHARS)?
 
 PREFIX: /PREFIX/i
 
-TRUE: "true"
+TRUE: /true/i
 
-FALSE: "false"
+FALSE: /false/i
 
 LEFT_PARENTHESIS: "("
 
@@ -558,6 +561,7 @@ PN_LOCAL_ESC: "\\" ( "_" | "~" | "." | "-" | "!" | "$" | "&" | "'" | "(" | ")" |
 
 COMMENT: "#" /[^\n]/*
 
-%ignore /[ \t\n]/+ | COMMENT
+%ignore /[ \t\r\n]/+
+%ignore COMMENT
 
 %import common.ESCAPED_STRING

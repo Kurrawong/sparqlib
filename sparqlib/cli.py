@@ -71,11 +71,15 @@ def format(
     errors = 0
     for file in files:
         try:
-            content = file.read_text(encoding="utf-8")
-            # Files end with a newline; format_string strips surrounding whitespace.
-            formatted = (
-                format_string(content, parser_type=None, algorithm=algorithm) + "\n"
-            )
+            # Read without newline translation so a CRLF file stays CRLF.
+            with file.open(encoding="utf-8", newline="") as f:
+                content = f.read()
+            formatted = format_string(content, parser_type=None, algorithm=algorithm)
+            if formatted:
+                # Files end with a newline; format_string strips it.
+                formatted += "\n"
+            if "\r\n" in content:
+                formatted = formatted.replace("\n", "\r\n")
             if check:
                 if content != formatted:
                     typer.echo(f"Would reformat {file}", err=True)
@@ -85,7 +89,7 @@ def format(
             elif content == formatted:
                 typer.echo(f"Unchanged {file}")
             else:
-                file.write_text(formatted, encoding="utf-8")
+                file.write_text(formatted, encoding="utf-8", newline="")
                 typer.echo(f"Formatted {file}")
         except (
             SparqlSyntaxError,

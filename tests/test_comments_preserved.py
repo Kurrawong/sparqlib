@@ -54,6 +54,13 @@ class TestCommentsPreserved:
         assert formatted == f"SELECT *\nWHERE {expected}"
         assert sparqlib.format_string(formatted) == formatted
 
+    @pytest.mark.parametrize("operand", ["+1", "-1", "+1.5", "-1e2"])
+    def test_earley_comment_stays_after_arithmetic_operand(self, operand: str):
+        query = f"SELECT (?x{operand} # amount\n AS ?v) WHERE {{}}"
+        formatted = sparqlib.format_string(query, algorithm="earley")
+        assert f"{operand[1:]} # amount\n" in formatted
+        assert sparqlib.format_string(formatted, algorithm="earley") == formatted
+
     def test_eof_comment_preserved(self):
         query = "SELECT * WHERE { ?s ?p ?o }\n# end"
         formatted = sparqlib.format_string(query, preserve_comments=True)

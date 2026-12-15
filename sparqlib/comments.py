@@ -195,6 +195,13 @@ def _lex(text: str, lexer: BasicLexer | None = None) -> list[_Lexeme]:
     for token in lexer.lex(state, None):
         start = token.start_pos or 0
         end = token.end_pos if token.end_pos is not None else start + len(token)
+        # Earley can format "?x+1" as "?x + 1". Give the sign and magnitude
+        # separate spans for comment matching in both spellings.
+        if token.type.endswith(("_POSITIVE", "_NEGATIVE")):
+            sign, number = token[0], token[1:]
+            lexemes.append(_Lexeme(sign, start, start + 1, sign))
+            lexemes.append(_Lexeme(number, start + 1, end, number))
+            continue
         lexemes.append(_Lexeme(_key(token, lexer), start, end, str(token)))
     return lexemes
 

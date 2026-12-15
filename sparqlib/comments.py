@@ -216,12 +216,12 @@ def _lex_source(
     tokens = [lexeme for lexeme in lexemes if lexeme.key != "#"]
     comments: list[_Comment] = []
     seen = 0  # number of source tokens before the current comment
-    for lexeme in lexemes:
+    for i, lexeme in enumerate(lexemes):
         if lexeme.key != "#":
             seen += 1
             continue
-        line_start = source.rfind("\n", 0, lexeme.start) + 1
-        inline = source[line_start : lexeme.start].strip() != ""
+        gap = source[lexemes[i - 1].end : lexeme.start] if i else ""
+        inline = i > 0 and "\n" not in gap and "\r" not in gap
         comments.append(
             _Comment(
                 value=lexeme.value.rstrip(),

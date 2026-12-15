@@ -204,6 +204,16 @@ def test_format_round_trips_crlf_multiline_literals(tmp_path: Path, literal: byt
     assert file.read_bytes() == expected
 
 
+def test_format_ends_comments_at_bare_carriage_returns(tmp_path: Path):
+    file = tmp_path / "a.rq"
+    file.write_bytes(b"SELECT * WHERE {\r# standalone\r?s ?p ?o # inline\r}")
+    result = runner.invoke(app, ["format", str(file)])
+    assert result.exit_code == 0, result.output
+    assert file.read_bytes() == (
+        b"SELECT *\nWHERE {\n  # standalone\n  ?s ?p ?o # inline\n}\n"
+    )
+
+
 def test_format_follows_the_first_line_ending(tmp_path: Path):
     file = tmp_path / "a.rq"
     file.write_bytes(b"SELECT ?s\nWHERE {\r\n  ?s ?p ?o }\n")

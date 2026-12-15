@@ -144,6 +144,12 @@ contextual lexer follows the SPARQL 1.1 rule of splitting input into tokens by l
 match. For example, in `?o +1` the `+1` is the number +1, and in `<a><b>+11` the
 object is the number +11.
 
+The same rule applies inside expressions. `?a +1` and `?a+1` are `?a` followed by the
+signed number `+1`, and `1-1` is `1` followed by `-1`. SPARQL still treats both as
+additions, but the parse tree holds a signed number rather than a `+` or `-` operator.
+The formatter therefore writes them as `?a +1` and `1 -1`: putting a space after the
+sign would change the parse tree. Write `?a + 1` if you want the operator form.
+
 Lark's Earley parser is available as a fallback. It is much slower on large queries and
 its lexer can split input differently (it reads `<a><b>+11` as the path `<b>+` followed
 by `11`). Use it if you depend on the trees that earlier sparqlib versions produced:
@@ -156,6 +162,9 @@ tree = sparqlib.parse_query("SELECT * WHERE { ?s ?p ?o }", algorithm="earley")
 
 Every `parse*`, `validate*` and `format_*` function, and `statement_type_from_string`,
 accepts `algorithm="lalr"` (default) or `algorithm="earley"`.
+
+The Earley fallback may be deprecated and then removed in a future release. If you rely
+on it, please open an issue describing the queries that need it.
 
 To get a Lark parser directly, use `sparqlib.parser.get_parser(start, algorithm)`, where
 `start` is `"unit"` (query or update), `"query_unit"` or `"update_unit"`. Parsers are

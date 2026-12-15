@@ -575,9 +575,9 @@ def test_earley_comment_detection_is_conservative():
 
 
 def test_comment_lexer_keeps_comments_and_reuses_lalr_terminals():
-    tokens = comments_module._lex("SELECT * # c\nWHERE { ?s <p> ( ) }")
+    tokens = comments_module._lex("select * # c\nwhere { ?s <p> ( ) }")
     keys = [t.key for t in tokens]
-    assert keys == ["SELECT", "*", "#", "WHERE", "{", "?S", "<P>", "()", "}"]
+    assert keys == ["SELECT", "*", "#", "WHERE", "{", "?s", "<p>", "()", "}"]
     lexer = comments_module._comment_lexer("unit", "lalr")
     assert "COMMENT" not in lexer.ignore_types
 
@@ -600,6 +600,15 @@ def test_comments_survive_trees_edited_after_parsing(edit: str):
         formatted = "SELECT *\nWHERE {\n  ?e <p> ?f\n}"
         expected = "WHERE { # one\n  # two\n  ?e <p> ?f\n}"
     assert expected in reinsert_comments(source, formatted)
+
+
+@pytest.mark.parametrize("term", ['"a"', "<a>", "?a", "ex:a"])
+def test_comment_stays_on_original_term_after_case_distinct_insertion(term: str):
+    source = f"select * where {{ ?s <p> {term} # retained\n}}"
+    inserted = f"  ?s <p> {term.replace('a', 'A')} ."
+    original = f"  ?s <p> {term}"
+    formatted = f"SELECT *\nWHERE {{\n{inserted}\n{original}\n}}"
+    assert reinsert_comments(source, formatted).endswith(f"{original} # retained\n}}")
 
 
 def _best_reinsert_time(triples: int) -> float:

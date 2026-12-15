@@ -187,24 +187,26 @@ def reinsert_comments(
 
 
 def _lex(text: str, lexer: BasicLexer | None = None) -> list[_Lexeme]:
+    lexer = lexer or _comment_lexer("unit", "lalr")
     lexemes = []
     state = LexerState(TextSlice.cast_from(text))
-    for token in (lexer or _comment_lexer("unit", "lalr")).lex(state, None):
+    for token in lexer.lex(state, None):
         start = token.start_pos or 0
         end = token.end_pos if token.end_pos is not None else start + len(token)
-        lexemes.append(_Lexeme(_key(token), start, end, str(token)))
+        lexemes.append(_Lexeme(_key(token, lexer), start, end, str(token)))
     return lexemes
 
 
-def _key(token: Token) -> str:
+def _key(token: Token, lexer: BasicLexer) -> str:
     if token.type == "COMMENT":
         return "#"
     text = str(token)
     if token.type in ("NIL", "ANON"):
         return _WHITESPACE.sub("", text)
-    # Keywords are upper-cased by the formatter; IRIs, names and strings are
-    # unchanged, so upper-casing both sides compares them correctly.
-    return text.upper()
+    # Fold only terminals the grammar marks as case-insensitive. Edited trees
+    # can contain distinct terms whose spellings differ only in case.
+    pattern = lexer.terminals_by_name[token.type].pattern
+    return text.upper() if "i" in pattern.flags else text
 
 
 def _lex_source(

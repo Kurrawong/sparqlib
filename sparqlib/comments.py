@@ -307,9 +307,15 @@ def _apply(
     # "WHERE ⏎ # c ⏎ {" is formatted "WHERE {": keep the brace with its keyword
     # and put the comments after the brace, where the block starts.
     for k in range(1, n):
-        if tokens[k].value == "{" and mid_line(k) and (k in before or k - 1 in after):
-            moved = after.pop(k - 1, []) + before.pop(k, [])
-            after[k] = moved + after.get(k, [])
+        if tokens[k].value != "{" or not mid_line(k):
+            continue
+        if k in before:
+            # Keep standalone comments on their own lines. A comment on the
+            # brace itself must follow them to preserve source order.
+            moved = before.pop(k) + after.pop(k, [])
+            before[k + 1] = moved + before.get(k + 1, [])
+        if k - 1 in after:
+            after[k] = after.pop(k - 1) + after.get(k, [])
 
     # Rebuild the text gap by gap; gap k lies before token k (gap n is the end).
     pieces: list[str] = []

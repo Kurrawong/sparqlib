@@ -40,6 +40,20 @@ class TestCommentsPreserved:
         _assert_has_comment_line(formatted, "# before filter")
         sparqlib.parse(formatted)
 
+    @pytest.mark.parametrize(
+        ("block", "expected"),
+        [
+            ("{ ?s ?p ?o }", "{\n  # own\n  ?s ?p ?o\n}"),
+            ("{}", "{\n  # own\n}"),
+            ("{\n# inside\n?s ?p ?o }", "{\n  # own\n  # inside\n  ?s ?p ?o\n}"),
+            ("{ # inside\n}", "{\n  # own\n  # inside\n}"),
+        ],
+    )
+    def test_standalone_comment_before_opening_brace(self, block: str, expected: str):
+        formatted = sparqlib.format_string(f"SELECT * WHERE\n# own\n{block}")
+        assert formatted == f"SELECT *\nWHERE {expected}"
+        assert sparqlib.format_string(formatted) == formatted
+
     def test_eof_comment_preserved(self):
         query = "SELECT * WHERE { ?s ?p ?o }\n# end"
         formatted = sparqlib.format_string(query, preserve_comments=True)

@@ -52,6 +52,8 @@ def _comment_lexer(
 _CLOSERS = ("}", ")", "]")
 # Source tokens the formatter can leave out (a final "." or a trailing ";").
 _DROPPABLE = frozenset((".", ";", ","))
+# Bound the work of SequenceMatcher on repetitive edited trees.
+_DIFF_WINDOW = 64
 _WHITESPACE = re.compile(r"\s+")
 _SPACED_EMPTY_BRACES = re.compile(r"\{\s+\}")
 _PROTECTED_TEXT = (
@@ -266,15 +268,23 @@ def _align(source: list[_Lexeme], output: list[_Lexeme]) -> dict[int, int]:
             i_end -= 1
         else:
             break
-    matcher = SequenceMatcher(
-        None,
-        [t.key for t in source[i:i_end]],
-        [t.key for t in output[j:j_end]],
-        autojunk=False,
-    )
-    for block in matcher.get_matching_blocks():
-        for k in range(block.size):
-            match[i + block.a + k] = j + block.b + k
+    # Diff fixed-size windows. Resume after the last real match so insertions
+    # and deletions can shift the two windows independently. With no match,
+    # the zero-length sentinel advances both windows past unrelated text.
+    while i < i_end and j < j_end:
+        matcher = SequenceMatcher(
+            None,
+            [t.key for t in source[i : min(i + _DIFF_WINDOW, i_end)]],
+            [t.key for t in output[j : min(j + _DIFF_WINDOW, j_end)]],
+            autojunk=False,
+        )
+        blocks = matcher.get_matching_blocks()
+        for block in blocks:
+            for k in range(block.size):
+                match[i + block.a + k] = j + block.b + k
+        last = blocks[-2] if len(blocks) > 1 else blocks[-1]
+        i += last.a + last.size
+        j += last.b + last.size
     return match
 
 

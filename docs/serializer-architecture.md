@@ -99,7 +99,8 @@ Comments are not part of the parse tree. The serializer formats the tree without
   `reinsert_comments(source, formatted, indent, parser_key)`. It lexes the source and the
   formatted text with a comment-keeping lexer built from that parser's terminals, then lines the two
   token lists up: greedily first (the output is normally the source with some optional tokens
-  dropped), falling back to a `difflib` diff of the middle when the tree was edited after parsing.
+  dropped). For edited trees it compares the changed region in bounded windows so repeated
+  replacements don't trigger a full diff of the remaining query at each edit.
 - **Placement**: a comment that ended a line of code stays at the end of the line, after the token
   it followed (the rest of the formatted line moves to an indented continuation line). A comment on
   its own line goes on its own line before the token that followed it, one level deeper before a

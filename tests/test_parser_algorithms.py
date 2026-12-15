@@ -635,6 +635,27 @@ def test_comment_reinsertion_grows_linearly_on_edited_trees():
     assert ratio < 10
 
 
+@pytest.mark.performance
+def test_repeated_predicate_edits_keep_comments_and_scale_linearly():
+    def best_time(count: int) -> float:
+        triples = [f"  ?s{i} <p> ?o{i} ." for i in range(count)]
+        lines = [f"{triple} # c{i}" for i, triple in enumerate(triples)]
+        source = "SELECT *\nWHERE {\n" + "\n".join(lines) + "\n}"
+        edited = ("SELECT *\nWHERE {\n" + "\n".join(triples) + "\n}").replace(
+            "<p>", "<q>"
+        )
+        expected = source.replace("<p>", "<q>")
+        timings = []
+        for _ in range(3):
+            start = time.perf_counter()
+            result = reinsert_comments(source, edited)
+            timings.append(time.perf_counter() - start)
+            assert result == expected
+        return min(timings)
+
+    assert best_time(240) / best_time(60) < 10
+
+
 def test_serializer_instance_can_be_reused_across_trees():
     serializer = SparqlSerializer(preserve_comments=False)
     first = get_parser().parse("SELECT * WHERE { ?s ?p ?o }")

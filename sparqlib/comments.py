@@ -59,7 +59,8 @@ _EMPTY_BLOCK_SCANNER = re.compile(
     r"|'''(?:[^'\\]|\\.|'(?!''))*'''"
     r'|"(?:[^"\\\n]|\\.)*"'
     r"|'(?:[^'\\\n]|\\.)*'"
-    r"|<[^<>\"{}|^`\\\x00-\x20]*>"
+    # Match IRIREF including UCHAR, so a fragment's # never starts a comment.
+    r"|<(?:[^<>\"{}|^`\\\x00-\x20]|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8})*>"
     r"|#[^\n]*"
     r"|\\."
     r"|(?P<empty>\{\s+\})",

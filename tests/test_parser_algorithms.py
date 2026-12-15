@@ -480,6 +480,14 @@ def test_collapse_empty_braces_skips_strings_iris_and_comments(
     assert collapse_empty_braces(text) == expected
 
 
+@pytest.mark.parametrize("escape", [r"\u0041", r"\U00000041"])
+def test_literal_braces_after_escaped_iri_round_trip(escape: str):
+    literal = '"""hello\n{ }\nworld"""'
+    query = f"SELECT * WHERE {{ ?s <http://ex/{escape}#p> {literal} }}"
+    formatted = sparqlib.format_string(query)
+    assert sparqlib.parse(formatted) == sparqlib.parse(query)
+
+
 def test_reinsert_comments_skips_sources_without_comments(monkeypatch):
     def fail(_text: str) -> None:
         raise AssertionError("the lexer should not run")

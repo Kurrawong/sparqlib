@@ -31,7 +31,7 @@ class TestFunctionSpacing:
         query = "SELECT * WHERE { ?s ?p ?o FILTER(BOUND(?s) && ISIRI(?p)) }"
         result = format_string(query)
         assert "BOUND(?s)" in result
-        assert "ISIRI(?p)" in result
+        assert "isIRI(?p)" in result
 
     def test_aggregate_functions(self):
         query = "SELECT (COUNT(DISTINCT ?s) AS ?c) WHERE { ?s ?p ?o }"

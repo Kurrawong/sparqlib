@@ -40,6 +40,34 @@ class TestCommentsPreserved:
         _assert_has_comment_line(formatted, "# before filter")
         sparqlib.parse(formatted)
 
+    @pytest.mark.parametrize(
+        ("block", "expected"),
+        [
+            ("{ ?s ?p ?o }", "{\n  # own\n  ?s ?p ?o\n}"),
+            ("{}", "{\n  # own\n}"),
+            ("{\n# inside\n?s ?p ?o }", "{\n  # own\n  # inside\n  ?s ?p ?o\n}"),
+            ("{ # inside\n}", "{\n  # own\n  # inside\n}"),
+        ],
+    )
+    def test_standalone_comment_before_opening_brace(self, block: str, expected: str):
+        formatted = sparqlib.format_string(f"SELECT * WHERE\n# own\n{block}")
+        assert formatted == f"SELECT *\nWHERE {expected}"
+        assert sparqlib.format_string(formatted) == formatted
+
+    @pytest.mark.parametrize("operand", ["+1", "-1", "+1.5", "-1e2"])
+    def test_earley_comment_stays_after_arithmetic_operand(self, operand: str):
+        query = f"SELECT (?x{operand} # amount\n AS ?v) WHERE {{}}"
+        formatted = sparqlib.format_string(query, algorithm="earley")
+        assert f"{operand[1:]} # amount\n" in formatted
+        assert sparqlib.format_string(formatted, algorithm="earley") == formatted
+
+    @pytest.mark.parametrize("indent", ["  ", "\t"])
+    def test_comment_on_dropped_dot_stays_inside_block(self, indent: str):
+        query = "SELECT * WHERE { ?s ?p ?o # object\n . # dot\n}"
+        formatted = sparqlib.format_string(query, indent=indent)
+        assert formatted.endswith(f"?s ?p ?o # object\n{indent}# dot\n}}")
+        assert sparqlib.format_string(formatted, indent=indent) == formatted
+
     def test_eof_comment_preserved(self):
         query = "SELECT * WHERE { ?s ?p ?o }\n# end"
         formatted = sparqlib.format_string(query, preserve_comments=True)
@@ -59,6 +87,21 @@ class TestCommentsPreserved:
 
         assert formatted2.count("# keep me") == 1
         sparqlib.parse(formatted2)
+
+    @pytest.mark.parametrize("predicate", ["<q>", "<p>"])
+    def test_prepend_triple_with_same_subject_keeps_original_comment(self, predicate):
+        tree = sparqlib.parse("SELECT * { # block\n# original\n?s <p> ?o }")
+        new = sparqlib.parse(f"SELECT * {{ ?s {predicate} ?new }}")
+        group = next(tree.find_data("group_graph_pattern_sub"))
+        inserted = next(new.find_data("triples_block"))
+        inserted.children.append(group.children[0])
+        group.children[0] = inserted
+
+        formatted = sparqlib.serialize(tree)
+        assert (
+            f"{{ # block\n  ?s {predicate} ?new .\n  # original\n  ?s <p> ?o"
+            in formatted
+        )
 
     def test_ast_path_preserve_comments_toggle_in_serialize(self):
         query = "SELECT * WHERE { # c\n ?s ?p ?o }\n"

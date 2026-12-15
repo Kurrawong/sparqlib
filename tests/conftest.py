@@ -5,7 +5,7 @@ import lark
 import pytest
 
 from sparqlib import normalize_keyword_tokens
-from sparqlib.parser import sparql_query_parser, sparql_update_parser
+from sparqlib.parser import get_parser
 from sparqlib.serializer import SparqlSerializer
 
 TEST_DIR = Path(__file__).parent
@@ -23,7 +23,12 @@ def assert_trees_equal(
             assert n1 == n2  # This will fail and show the type mismatch
 
         if isinstance(n1, lark.Token):
-            assert n1 == n2
+            if n1.type in ("NIL", "ANON") and isinstance(n2, lark.Token):
+                # Whitespace inside NIL "( )" and ANON "[ ]" is insignificant;
+                # the serializer always writes "()" and "[]".
+                assert n2.type == n1.type
+            else:
+                assert n1 == n2
         elif isinstance(n1, lark.Tree):
             # n2 is guaranteed to be a Tree here because of the type check above
             assert isinstance(n2, lark.Tree)
@@ -39,14 +44,14 @@ def test_roundtrip():
         with open(filename, encoding="utf-8") as file:
             query = file.read()
 
-            parser = sparql_query_parser
+            parser = get_parser("query_unit")
             try:
                 tree = parser.parse(query)
             except (
                 lark.exceptions.UnexpectedCharacters,
                 lark.exceptions.UnexpectedInput,
             ):
-                parser = sparql_update_parser
+                parser = get_parser("update_unit")
                 tree = parser.parse(query)
 
             sparql_serializer = SparqlSerializer()

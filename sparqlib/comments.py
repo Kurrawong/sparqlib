@@ -268,6 +268,23 @@ def _align(source: list[_Lexeme], output: list[_Lexeme]) -> dict[int, int]:
             i_end -= 1
         else:
             break
+    # A pure insertion can split a triple's match across two statements:
+    # "?s <q> ?new . ?s <p> ?o" shares its first ?s with "?s <p> ?o".
+    # Extend the matching suffix back to the start of the original triple.
+    if i == i_end and j < j_end:
+        start = i
+        while start > 0 and source[start - 1].key not in ("{", ".", "}"):
+            start -= 1
+        offset = j_end - i
+        if (
+            start + offset > j
+            and output[start + offset - 1].key == "."
+            and all(source[k].key == output[k + offset].key for k in range(start, i))
+        ):
+            for k in range(start, i):
+                match[k] = k + offset
+        return match
+
     # Diff fixed-size windows. Resume after the last real match so insertions
     # and deletions can shift the two windows independently. With no match,
     # the zero-length sentinel advances both windows past unrelated text.

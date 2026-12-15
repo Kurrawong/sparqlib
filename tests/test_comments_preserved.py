@@ -74,6 +74,21 @@ class TestCommentsPreserved:
         assert formatted2.count("# keep me") == 1
         sparqlib.parse(formatted2)
 
+    @pytest.mark.parametrize("predicate", ["<q>", "<p>"])
+    def test_prepend_triple_with_same_subject_keeps_original_comment(self, predicate):
+        tree = sparqlib.parse("SELECT * { # block\n# original\n?s <p> ?o }")
+        new = sparqlib.parse(f"SELECT * {{ ?s {predicate} ?new }}")
+        group = next(tree.find_data("group_graph_pattern_sub"))
+        inserted = next(new.find_data("triples_block"))
+        inserted.children.append(group.children[0])
+        group.children[0] = inserted
+
+        formatted = sparqlib.serialize(tree)
+        assert (
+            f"{{ # block\n  ?s {predicate} ?new .\n  # original\n  ?s <p> ?o"
+            in formatted
+        )
+
     def test_ast_path_preserve_comments_toggle_in_serialize(self):
         query = "SELECT * WHERE { # c\n ?s ?p ?o }\n"
 

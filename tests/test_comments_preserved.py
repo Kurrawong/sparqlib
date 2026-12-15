@@ -61,6 +61,13 @@ class TestCommentsPreserved:
         assert f"{operand[1:]} # amount\n" in formatted
         assert sparqlib.format_string(formatted, algorithm="earley") == formatted
 
+    @pytest.mark.parametrize("indent", ["  ", "\t"])
+    def test_comment_on_dropped_dot_stays_inside_block(self, indent: str):
+        query = "SELECT * WHERE { ?s ?p ?o # object\n . # dot\n}"
+        formatted = sparqlib.format_string(query, indent=indent)
+        assert formatted.endswith(f"?s ?p ?o # object\n{indent}# dot\n}}")
+        assert sparqlib.format_string(formatted, indent=indent) == formatted
+
     def test_eof_comment_preserved(self):
         query = "SELECT * WHERE { ?s ?p ?o }\n# end"
         formatted = sparqlib.format_string(query, preserve_comments=True)

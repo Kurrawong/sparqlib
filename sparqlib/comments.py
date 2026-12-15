@@ -401,18 +401,18 @@ def _fill_gap(
         return out + f"\n{cont}"
 
     # The next token starts a new line (or there is no next token).
+    comment_indent = next_indent
+    if k < n and tokens[k].value in _CLOSERS:
+        comment_indent += indent  # keep the comment inside the block
     out = ""
     if after_prev:
         out += f" {after_prev[0]}"
         for v in after_prev[1:]:
-            out += f"\n{next_indent}{v}"
+            out += f"\n{comment_indent}{v}"
     newline = gap.rfind("\n")
     head, tail = (gap[: newline + 1], gap[newline + 1 :]) if newline >= 0 else ("", gap)
     if not before_next:
         return out + gap
-    comment_indent = next_indent
-    if k < n and tokens[k].value in _CLOSERS:
-        comment_indent += indent  # keep the comment inside the block
     lines = "".join(f"{comment_indent}{v}\n" for v in before_next)
     if k == 0:
         return lines + gap

@@ -112,6 +112,13 @@ def test_property_path_modifier_in_sequence(algorithm: ParserAlgorithm):
     assert [token.value for token in _tokens(tree, "path_mod")] == ["+", "*", "?"]
 
 
+@pytest.mark.parametrize("path_and_object", ["<q>+ 1", "<q>? true"])
+def test_property_path_after_semicolon_round_trips(path_and_object: str):
+    query = f"SELECT * WHERE {{ ?s <p> ?o ; {path_and_object} }}"
+    formatted = sparqlib.format_string(query)
+    assert sparqlib.parse(formatted) == sparqlib.parse(query)
+
+
 class TestSpecTokenisation:
     """LALR splits input into tokens by longest match, as SPARQL specifies."""
 

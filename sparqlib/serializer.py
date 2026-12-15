@@ -1895,7 +1895,19 @@ class SparqlSerializer(IterativeTreeVisitor):
             return True
         return False
 
+    def _separate_object_list(self) -> None:
+        # A path modifier can merge with its object, e.g. "<q>+ 1" becomes
+        # "<q>+1" (a signed number). Most predicates already end in a space.
+        last_char = self._last_char()
+        if (
+            last_char is not None
+            and not last_char.isspace()
+            and last_char not in self._NO_SPACE_AFTER
+        ):
+            self._parts.append(" ")
+
     def _object_list_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
+        self._separate_object_list()
         for i in range(len(tree.children) - 1, -1, -1):
             child = tree.children[i]
             self._stack.append((child, TraversalPhase.ENTER, context))
@@ -1904,16 +1916,7 @@ class SparqlSerializer(IterativeTreeVisitor):
         return True
 
     def _object_list_path_enter(self, tree: Tree[Any], context: dict[str, Any]) -> bool:
-        # Avoid introducing double spaces in `?s ?p ?o` patterns: the token handler
-        # already emits trailing spaces for most tokens.
-        last_char = self._last_char()
-        if (
-            last_char is None
-            or last_char.isspace()
-            or last_char in self._NO_SPACE_AFTER
-        ):
-            return False
-        self._parts.append(" ")
+        self._separate_object_list()
         return False
 
     def _object_list_path_other_enter(

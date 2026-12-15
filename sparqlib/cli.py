@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 from lark.exceptions import LarkError
 
 from sparqlib import SparqlSyntaxError, format_string
+from sparqlib.comments import use_crlf
 from sparqlib.serializer import SerializerError
 
 SPARQL_EXTENSIONS = (".rq", ".sparql")
@@ -76,17 +77,15 @@ def format(
             data = file.read_bytes()
             bom = codecs.BOM_UTF8 if data.startswith(codecs.BOM_UTF8) else b""
             content = data[len(bom) :].decode("utf-8")
-            # The first line ending decides the file's style. A CRLF file is
-            # formatted as LF and converted back, so the "\r\n" inside a
-            # multi-line literal round-trips instead of becoming "\r\r\n".
+            # The first line ending decides the file's style. Newlines inside
+            # literals are data, so parse the original text unchanged.
             first_newline = content.find("\n")
             crlf = first_newline > 0 and content[first_newline - 1] == "\r"
-            source = content.replace("\r\n", "\n") if crlf else content
-            text = format_string(source, parser_type=None, algorithm=algorithm)
+            text = format_string(content, parser_type=None, algorithm=algorithm)
             if text:
                 text += "\n"  # files end with a newline; format_string strips it
             if crlf:
-                text = text.replace("\n", "\r\n")
+                text = use_crlf(text)
             formatted = bom + text.encode("utf-8")
             if check:
                 if data != formatted:

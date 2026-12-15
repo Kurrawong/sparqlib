@@ -188,10 +188,14 @@ def test_format_keeps_crlf_line_endings(tmp_path: Path):
     assert unformatted.read_bytes() == crlf
 
 
-def test_format_round_trips_crlf_multiline_literals(tmp_path: Path):
+@pytest.mark.parametrize(
+    "literal",
+    [b'"""a\r\nb"""', b'"""a\nb"""', b"'''a\nb\r\nc'''"],
+)
+def test_format_round_trips_crlf_multiline_literals(tmp_path: Path, literal: bytes):
     file = tmp_path / "a.rq"
-    file.write_bytes(b'SELECT * WHERE {\r\n  ?s <p> """a\r\nb"""\r\n}\r\n')
-    expected = b'SELECT *\r\nWHERE {\r\n  ?s <p> """a\r\nb"""\r\n}\r\n'
+    file.write_bytes(b"SELECT * WHERE {\r\n  ?s <p> " + literal + b"\r\n}\r\n")
+    expected = b"SELECT *\r\nWHERE {\r\n  ?s <p> " + literal + b"\r\n}\r\n"
     runner.invoke(app, ["format", str(file)])
     assert file.read_bytes() == expected
     second = runner.invoke(app, ["format", str(file)])

@@ -54,18 +54,18 @@ _CLOSERS = ("}", ")", "]")
 _DROPPABLE = frozenset((".", ";", ","))
 _WHITESPACE = re.compile(r"\s+")
 _SPACED_EMPTY_BRACES = re.compile(r"\{\s+\}")
-_EMPTY_BLOCK_SCANNER = re.compile(
+_PROTECTED_TEXT = (
     r'"""(?:[^"\\]|\\.|"(?!""))*"""'
     r"|'''(?:[^'\\]|\\.|'(?!''))*'''"
     r'|"(?:[^"\\\n]|\\.)*"'
     r"|'(?:[^'\\\n]|\\.)*'"
     # Match IRIREF including UCHAR, so a fragment's # never starts a comment.
     r"|<(?:[^<>\"{}|^`\\\x00-\x20]|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8})*>"
-    r"|#[^\n]*"
+    r"|#[^\r\n]*"
     r"|\\."
-    r"|(?P<empty>\{\s+\})",
-    re.DOTALL,
 )
+_EMPTY_BLOCK_SCANNER = re.compile(_PROTECTED_TEXT + r"|(?P<empty>\{\s+\})", re.DOTALL)
+_NEWLINE_SCANNER = re.compile(_PROTECTED_TEXT + r"|(?P<newline>\r?\n)", re.DOTALL)
 
 
 class _Lexeme(NamedTuple):
@@ -390,4 +390,11 @@ def collapse_empty_braces(text: str) -> str:
         return text
     return _EMPTY_BLOCK_SCANNER.sub(
         lambda m: "{}" if m.lastgroup == "empty" else m.group(), text
+    )
+
+
+def use_crlf(text: str) -> str:
+    """Convert formatted line endings to CRLF, preserving multiline literals."""
+    return _NEWLINE_SCANNER.sub(
+        lambda m: "\r\n" if m.lastgroup == "newline" else m.group(), text
     )
